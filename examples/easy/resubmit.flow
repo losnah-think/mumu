@@ -1,0 +1,10 @@
+flow Purchase request:
+    request = start Submit request
+    Review budget
+    if Approved? | Yes:
+        Create order
+    else No:
+        Explain rejection
+        Revise request
+        goto request
+    end Close request

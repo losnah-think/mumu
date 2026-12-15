@@ -25,6 +25,17 @@ fn paths(d: &Diagram, expected: &[(&str, &str, &str)]) {
 }
 
 #[test]
+fn approval_demo_only_flags_the_deliberate_resubmission_loop() {
+    let close = parse(include_str!("../examples/easy/approval.flow")).unwrap();
+    assert!(flow_intelligence::check(&close).is_empty());
+    for text in [PURCHASE, include_str!("../examples/easy/resubmit.flow")] {
+        let warnings = flow_intelligence::check(&parse(text).unwrap());
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].code, "cycle");
+    }
+}
+
+#[test]
 fn all_easy_examples_match_across_parser_preview_inspector_and_exports() {
     for (kind, text) in [
         (Kind::Flow, PURCHASE),

@@ -6,6 +6,8 @@
 
 Write a workflow one step per line. MUMU draws the diagram as you type. Rename a step on the canvas and the corresponding line changes in your source.
 
+[![Rename Review budget on the canvas and watch line 3 update](docs/demo.gif)](https://losnah-think.github.io/mumu/?example=approval)
+
 The editor runs a Rust engine in your browser through WebAssembly. You can open and edit diagrams without an account, an API key, or a local installation.
 
 ## Try a purchase approval
@@ -27,14 +29,14 @@ Both branches lead to **Close request**. To see how an edit travels back to the 
 
 Use **내보내기** (Export) to save the editable `.flow` source or download an SVG. Save before closing the tab. The editor does not autosave.
 
-![The Korean editor showing a purchase approval flow with its source, decision node, and branch labels](docs/editor.png)
+**What happens after a rejection?** Compare [closing the request](https://losnah-think.github.io/mumu/?example=approval) with [revising and resubmitting it](https://losnah-think.github.io/mumu/?example=resubmit). In the second example, `goto request` sends the requester back to the start. MUMU flags the loop with `cycle` so you can check that it is intentional. Approval still leads to an exit.
 
 ## Agent skill
 
 The [MUMU skill](skills/mumu/SKILL.md) helps a coding agent turn a description into editable source, check branches and exits, and export the result. Install the skill with Node.js and the companion CLI with Rust stable and Cargo.
 
 ```sh
-npx skills add losnah-think/mumu --skill mumu
+npx skills add losnah-think/mumu --skill mumu --agent codex
 cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu
 ```
 

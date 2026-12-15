@@ -6,7 +6,7 @@
 
 **[웹에서 바로 그리기](https://losnah-think.github.io/mumu/)** · [Try an English example](https://losnah-think.github.io/mumu/?example=approval) · [English guide](README.en.md) · [Codex에 연결](#codex) · [CLI 설치](#cli) · [다이어그램 17종](docs/language.md)
 
-[![구매 승인 흐름도에서 승인 여부와 두 갈래의 문구를 편집하는 화면](docs/editor.png)](https://losnah-think.github.io/mumu/)
+[![그림에서 Review budget을 바꾸면 원문 3행이 함께 바뀌는 모습](docs/demo.gif)](https://losnah-think.github.io/mumu/?example=approval)
 
 ## 첫 번째 흐름도
 
@@ -23,7 +23,9 @@ flow 구매 승인:
     end 처리 완료
 ```
 
-반려 사유를 작성한 뒤 구매 요청으로 돌아가는 절차는 [재요청 예제](examples/easy/purchase.flow)에서 확인하세요. [들여쓰기 문법](docs/easy-flow.md)으로 마인드맵과 시퀀스 다이어그램도 그릴 수 있습니다.
+반려한 뒤 어떻게 처리할까요? [바로 종료](https://losnah-think.github.io/mumu/)와 [보완 후 재요청](https://losnah-think.github.io/mumu/?example=purchase)을 비교해 보세요. 재요청 예제에는 `goto 요청`이 있어 반복 경로가 표시됩니다. 승인하면 발주서를 만들고 정상적으로 끝납니다.
+
+[들여쓰기 문법](docs/easy-flow.md)으로 마인드맵과 시퀀스 다이어그램도 그릴 수 있습니다.
 
 <a id="codex"></a>
 

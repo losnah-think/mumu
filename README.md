@@ -4,9 +4,9 @@
 
 업무 절차를 한 줄씩 적으면 MUMU가 흐름도를 그립니다. 그림에서 조건이나 단계 이름을 고치면 원문도 함께 바뀝니다. 웹 편집기와 명령줄 도구는 같은 Rust 엔진을 사용하며, [Codex 스킬](skills/mumu/SKILL.md)로도 그림을 만들고 검증할 수 있습니다.
 
-[웹 편집기 실행](#web) · [Codex에 연결](#codex) · [CLI 설치](#cli) · [다이어그램 17종](docs/language.md)
+**[웹에서 바로 그리기](https://losnah-think.github.io/mumu/)** · [Try an English example](https://losnah-think.github.io/mumu/?example=approval) · [English guide](README.en.md) · [Codex에 연결](#codex) · [CLI 설치](#cli) · [다이어그램 17종](docs/language.md)
 
-![구매 승인 흐름도에서 승인 여부와 두 갈래의 문구를 편집하는 화면](docs/editor.png)
+[![구매 승인 흐름도에서 승인 여부와 두 갈래의 문구를 편집하는 화면](docs/editor.png)](https://losnah-think.github.io/mumu/)
 
 ## 첫 번째 흐름도
 
@@ -29,7 +29,14 @@ flow 구매 승인:
 
 ## Codex에 연결하기
 
-Codex에서 아래와 같이 요청하세요.
+Node.js와 Rust stable이 설치되어 있다면 프로젝트 폴더에서 스킬과 CLI를 설치하세요.
+
+```sh
+npx skills add losnah-think/mumu --skill mumu --agent codex
+cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu
+```
+
+Codex에서 스킬 설치를 요청할 수도 있습니다.
 
 > `$skill-installer`로 [losnah-think/mumu의 skills/mumu](https://github.com/losnah-think/mumu/tree/main/skills/mumu)를 설치해 줘.
 
@@ -59,6 +66,8 @@ mumu viewer examples/easy/first.flow -o approval.html
 <a id="web"></a>
 
 ## 웹 편집기 실행
+
+[GitHub Pages에서 열기](https://losnah-think.github.io/mumu/)를 누르면 설치나 로그인 없이 구매 승인 예제로 시작합니다. 직접 빌드할 때는 아래 순서를 따르세요.
 
 복제한 저장소에서 rustup과 Node.js 24를 사용합니다. 웹만 쓴다면 위의 CLI 설치는 생략해도 됩니다.
 

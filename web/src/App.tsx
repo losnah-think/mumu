@@ -19,14 +19,14 @@ import { Quality } from './Tools'
 import type { Audit, Profile } from './Tools'
 import { SourceRange } from './SourceDiagram'
 import { Editor } from './Editor'
-import { starters } from './examples'
+import { initialFlow, starters } from './examples'
 import './style.css'
 
 type Panel = 'workbench' | 'reader' | 'compare' | 'help' | 'pages' | 'quality' | null
 type Version = { flow: string; name: string }
 
 function App() {
-  const [flow, setFlow] = useState(starters[0].flow)
+  const [flow, setFlow] = useState(initialFlow)
   const latest = useRef(flow)
   const [book, setBook] = useState<{ pages: Page[]; index: number; changed: boolean }>()
   const [files, setFiles] = useState<Original[]>([])
@@ -389,7 +389,9 @@ function App() {
   const status = error ? (format === 'flow' ? '문법 오류' : '확인 필요') : busy ? '처리 중' : pending ? '확인 중' : incomplete ? '부분 표시' : structured ? '구조 문법' : format === 'flow' ? '문법 정상' : 'Rust 렌더링'
   return <>
     <header>
-      <img className="brand" src={import.meta.env.BASE_URL + 'mumu.svg'} width="124" height="30" alt="MUMU" />
+      <a href="https://github.com/losnah-think/mumu" target="_blank" rel="noopener noreferrer" title="MUMU · GitHub">
+        <img className="brand" src={import.meta.env.BASE_URL + 'mumu.svg'} width="124" height="30" alt="MUMU · GitHub" />
+      </a>
       <div className="document"><span>/</span><h1 title={title}>{title}</h1>{dirty && <i title="저장되지 않은 변경 사항" />}</div>
       <nav aria-label="파일 도구">
         <input ref={upload} type="file" multiple hidden accept={acceptedFiles + ',.drawio,.drawio.svg,.svg,.xml,.json,.txt,.md,.flowproj'} onChange={event => {
@@ -555,6 +557,7 @@ function App() {
       {panel === 'quality' && audit && <Quality title={title} busy={busy} audit={audit}
         check={auditDiagram} jump={line => { openPanel(null); jump(line) }} />}
       {panel === 'help' && <>
+        <p><a href="https://github.com/losnah-think/mumu#codex" target="_blank" rel="noopener noreferrer">Codex 스킬 설치</a> · <a href="https://github.com/losnah-think/mumu/blob/main/README.en.md" target="_blank" rel="noopener noreferrer">English guide</a></p>
         <p>파일 열기에서 Archify 다이어그램 JSON과 draw.io 파일(.drawio, .drawio.svg, .xml)을 불러올 수 있습니다. 교환 파일은 UTF-8로 최대 8 MiB입니다. 변환 후 원본과 대조하세요.</p>
         <p>Flow에서 페이지 관리로 추가·복제·이름 변경·삭제가 가능합니다. 내보내기의 탐색형 뷰어는 인터넷 없이 열립니다. 편집용 파일에는 문법과 주석, HTML에는 구조와 근거 정보가 포함되니 공유 전에 확인하세요.</p>
         <p><b>Flow로 시작하기</b> · 첫 줄에 <code>flow 구매 승인:</code>을 쓰고 Enter를 누르세요. 한 줄에 업무를 하나씩 쓰면 순서대로 연결됩니다. 빈 줄에서 Backspace를 누르면 한 단계 내어씁니다.</p>

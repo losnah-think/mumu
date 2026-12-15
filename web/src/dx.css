@@ -1,0 +1,43 @@
+/* MUMU · DX token values from https://dx-uiux-masterbook.vercel.app/design-system/ */
+:root {
+  --dx-primary: #084CB5;
+  --dx-hover: #003D9A;
+  --dx-brand: #191A5B;
+  --dx-mint: #83E3E0;
+  --dx-ink: #101D38;
+  --dx-muted: #53637B;
+  --dx-control: #79899F;
+  --dx-line: #DDE3ED;
+  --dx-paper: #FFFFFF;
+  --dx-surface: #F5F8FC;
+  --dx-danger: #C12D39;
+  --dx-warning: #985400;
+  --dx-good: #08765B;
+
+  --dx-font: Inter, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --dx-caption: 400 13px/20px var(--dx-font);
+  --dx-label: 600 14px/20px var(--dx-font);
+  --dx-body: 400 16px/26px var(--dx-font);
+  --dx-heading: 600 18px/28px var(--dx-font);
+  --dx-title: 700 24px/34px var(--dx-font);
+  --dx-display: 700 36px/48px var(--dx-font);
+
+  --dx-space-1: 4px;
+  --dx-space-2: 8px;
+  --dx-space-3: 12px;
+  --dx-space-4: 16px;
+  --dx-space-6: 24px;
+  --dx-space-8: 32px;
+  --dx-space-12: 48px;
+  --dx-space-16: 64px;
+  --dx-radius-sm: 4px;
+  --dx-radius-md: 8px;
+  --dx-radius-lg: 12px;
+  --dx-focus: 3px solid var(--dx-primary);
+  --dx-fast: 120ms;
+  --dx-normal: 200ms;
+  --dx-ease: cubic-bezier(.2,0,0,1);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --dx-normal: 0ms; --dx-fast: 0ms }
+}

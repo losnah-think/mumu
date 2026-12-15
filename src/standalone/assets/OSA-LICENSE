@@ -1,0 +1,16 @@
+Open Security Architecture icon library, version 2.6
+79 icons. Licence: CC BY-SA 4.0.
+https://www.opensecurityarchitecture.org/foundations/icons/
+
+_manifest.json lists each icon with its file name, label and category.
+
+Source archive https://www.opensecurityarchitecture.org/icons/osa-icons.zip
+SHA256 b25ae7b76b6fd695ad80f14710e51fc3fcde0aee2d1621521fba05923e76124e
+License https://creativecommons.org/licenses/by-sa/4.0/
+Source names https://github.com/Crashedmind/PlantUML-opensecurityarchitecture2-icons
+
+Changes by Flow Intelligence, 2026-12-15, distributed under CC BY-SA 4.0.
+73 Open Security Architecture vectors repackaged as monochrome Rust SVG
+primitives with legacy sprite names. The two directional arrows use the
+current OSA arrow designs. A Flow-drawn optical drive supplies the 74th name.
+No downloaded PlantUML directives, macros or executable code are included.

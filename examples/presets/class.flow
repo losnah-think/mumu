@@ -1,0 +1,17 @@
+class "결재 도메인" {
+    interface 결재가능 "결재 가능"
+    field 결재가능 "+ 승인()"
+    abstract 문서 "문서"
+    field 문서 "- 문서ID : UUID"
+    field 문서 "+ 저장()"
+    class 요청서 "구매 요청서"
+    field 요청서 "- 금액 : Money"
+    field 요청서 "+ 승인()"
+    class 품목 "품목"
+    field 품목 "- 수량 : int"
+    field 품목 "+ 소계()"
+
+    요청서 -> 문서 as inherits
+    요청서 -> 결재가능 as implements
+    요청서 -> 품목 "1..*" as composition
+}

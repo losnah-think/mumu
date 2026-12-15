@@ -1,0 +1,10 @@
+@startuml
+start
+:구매 요청;
+if (승인 여부) then (승인)
+  :발주서 생성;
+else (반려)
+  :재요청;
+endif
+stop
+@enduml

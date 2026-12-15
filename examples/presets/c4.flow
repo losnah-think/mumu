@@ -1,0 +1,11 @@
+c4 "규정 검색 시스템" {
+    theme corporate
+    person 검토자 "업무 검토자"
+    system 검색 "규정 검색 서비스"
+    external 인증 "기관 인증 시스템"
+    database 문서 "규정 저장소"
+    field 문서 "PostgreSQL"
+    검토자 -> 검색 "규정 조회" as uses
+    검색 -> 인증 "사용자 확인" as uses
+    검색 -> 문서 "조항 검색" as uses
+}

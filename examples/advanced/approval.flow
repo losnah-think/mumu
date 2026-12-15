@@ -1,0 +1,12 @@
+flow "구매 승인 통제" {
+  direction left
+  start 요청 "구매 요청"
+  task 검토 "견적 검토"
+  decision 승인 "승인 여부"
+  end 발주 "발주서 생성"
+  style 검토 "#E4F3FF" "#185BA3" "#10284D"
+  require 발주 after 검토
+  요청 -> 검토 -> 승인
+  승인 -> 발주 when "승인"
+  승인 -> 요청 when "반려"
+}

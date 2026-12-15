@@ -1,0 +1,11 @@
+lifecycle 결재 상태:
+    start 접수 "접수"
+    active 검토 "팀장 검토"
+    waiting 보완 "보완 대기"
+    success 승인 "승인 완료"
+    failure 반려 "반려 완료"
+    접수 -> 검토: 제출
+    검토 -> 보완: 자료 부족
+    보완 -> 검토 "다시 제출" as retry
+    검토 -> 승인: 승인
+    보완 -> 반려 "기한 경과" as timeout

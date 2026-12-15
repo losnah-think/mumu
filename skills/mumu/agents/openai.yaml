@@ -1,0 +1,7 @@
+interface:
+  display_name: "MUMU"
+  short_description: "업무 흐름을 다이어그램으로 그리고 SVG와 draw.io로 검증·저장합니다"
+  default_prompt: "$mumu로 구매 승인과 반려 절차를 그린 뒤 흐름을 확인하고 SVG와 편집용 원본으로 저장해 줘."
+  icon_small: "./assets/mumu.png"
+  icon_large: "./assets/mumu.png"
+  brand_color: "#084CB5"

@@ -1,0 +1,18 @@
+erd "구매 데이터" {
+    theme corporate
+
+    table 기관 "기관"
+    field 기관 "PK 기관ID : bigint"
+    field 기관 "이름 : text"
+    table 주문 "구매 요청"
+    field 주문 "PK 요청ID : bigint"
+    field 주문 "FK 기관ID : bigint"
+    field 주문 "결재상태 : text"
+    table 항목 "요청 품목"
+    field 항목 "PK 항목ID : bigint"
+    field 항목 "FK 요청ID : bigint"
+    field 항목 "수량 : int"
+
+    기관 -> 주문 "등록" as one_to_many
+    주문 -> 항목 "포함" as one_to_many
+}

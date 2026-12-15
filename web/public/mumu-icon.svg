@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144" role="img" aria-label="MUMU">
+  <title>MUMU</title>
+  <rect width="144" height="144" rx="36" fill="#084CB5"/>
+  <g transform="translate(13.5 11)"><g>
+    <path fill="#D6EDFF" d="M2 46V8Q2 2 8 2h7v39zM43 46V2h7q6 0 6 6v33zM2 47.7l13-5V55H2zM43 47.7l13-5V55H43z"/>
+    <path fill="#508AE2" d="M2 10l13 7v14L2 18zM56 10l-13 7v14l13-13z"/>
+    <path fill="#FFFFFF" d="M2 11V8Q2 2 8 2h5q3 0 5 3l19 26-8 12z"/>
+    <path fill="#508AE2" d="M20 31.7 27 18.3 36 31 29 42z"/>
+    <path fill="#93C6FF" d="M21 33 40 5q2-3 5-3h5q6 0 6 6v3L32 42q-3 4-6 0z"/>
+    <path fill="#D6EDFF" d="M65 6q0-4 4-4h9v35q0 5 5 5h12q5 0 5-5V13h13v24q0 18-18 18H83q-18 0-18-18z"/>
+    <path fill="#FFFFFF" d="M65 23l13-5v19q0 5 5 5h12q5 0 5-5l13-5v5q0 18-18 18H83q-18 0-18-18z"/>
+    <path fill="#93C6FF" d="M65 33v-10l13-5v10z"/>
+    <path fill="#508AE2" d="M100 16V9h13v12z"/>
+    <path fill="#83E3E0" d="m95.5 16q-2.8 0-1-2.6L104.7 2q1.8-2 3.6 0l10.2 11.4q1.8 2.6-1 2.6z"/>
+  </g></g>
+  <g transform="translate(13.5 75)"><g>
+    <path fill="#D6EDFF" d="M2 46V8Q2 2 8 2h7v39zM43 46V2h7q6 0 6 6v33zM2 47.7l13-5V55H2zM43 47.7l13-5V55H43z"/>
+    <path fill="#508AE2" d="M2 10l13 7v14L2 18zM56 10l-13 7v14l13-13z"/>
+    <path fill="#FFFFFF" d="M2 11V8Q2 2 8 2h5q3 0 5 3l19 26-8 12z"/>
+    <path fill="#508AE2" d="M20 31.7 27 18.3 36 31 29 42z"/>
+    <path fill="#93C6FF" d="M21 33 40 5q2-3 5-3h5q6 0 6 6v3L32 42q-3 4-6 0z"/>
+    <path fill="#D6EDFF" d="M65 6q0-4 4-4h9v35q0 5 5 5h12q5 0 5-5V13h13v24q0 18-18 18H83q-18 0-18-18z"/>
+    <path fill="#FFFFFF" d="M65 23l13-5v19q0 5 5 5h12q5 0 5-5l13-5v5q0 18-18 18H83q-18 0-18-18z"/>
+    <path fill="#93C6FF" d="M65 33v-10l13-5v10z"/>
+    <path fill="#508AE2" d="M100 16V9h13v12z"/>
+    <path fill="#83E3E0" d="m95.5 16q-2.8 0-1-2.6L104.7 2q1.8-2 3.6 0l10.2 11.4q1.8 2.6-1 2.6z"/>
+  </g></g>
+</svg>

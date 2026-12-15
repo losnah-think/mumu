@@ -1,0 +1,14 @@
+swimlane "계약 검토 인계" {
+    theme handdrawn
+    lane 신청부서 "신청 부서"
+    lane 법무부서 "법무팀"
+    lane 계약부서 "계약팀"
+
+    start 시작 "검토 요청" in 신청부서
+    io 초안 "계약서 제출" in 신청부서
+    subprocess 검토 "법률 검토" in 법무부서
+    task 등록 "계약 등록" in 계약부서
+    end 완료 "인계 완료" in 계약부서
+
+    시작 -> 초안 -> 검토 -> 등록 -> 완료
+}

@@ -1,0 +1,10 @@
+/target/
+/web/node_modules/
+/web/dist/
+/web/public/wasm/
+.env
+.env.*
+!.env.example
+.DS_Store
+/var/
+/.tools/

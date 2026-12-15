@@ -1,0 +1,9 @@
+sequenceDiagram
+    participant A as 신청자
+    participant B as 구매팀
+    A->>B: 구매 요청
+    alt 승인
+        B-->>A: 발주
+    else 반려
+        B-->>A: 재검토
+    end

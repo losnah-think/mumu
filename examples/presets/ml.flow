@@ -1,0 +1,16 @@
+ml "업무 문장 분류" {
+    theme colorblind-safe
+    input 문장 "문장 임베딩"
+    field 문장 "(B, T, 768)"
+    attention 문맥 "자기 주의"
+    field 문맥 "(B, T, 768)"
+    layer 잔차 "잔차 합산"
+    pooling 요약 "평균 풀링"
+    field 요약 "(B, 768)"
+    linear 분류 "단계 분류"
+    output 결과 "단계별 확률"
+    field 결과 "(B, 4)"
+
+    문장 -> 문맥 -> 잔차 -> 요약 -> 분류 -> 결과
+    문장 -> 잔차 "잔차" as skip
+}

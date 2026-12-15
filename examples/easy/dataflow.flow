@@ -1,0 +1,13 @@
+dataflow 업무 문서 처리:
+    stage 수집:
+        input 문서 "업무 문서"
+        input 회의 "회의록"
+    stage 처리:
+        security 가림 "민감정보 가림"
+        transform 분석 "업무 절차 추출"
+    stage 저장:
+        database 기록 "기관 전용 DB"
+    문서 -> 가림: 원본
+    회의 -> 가림: 발언
+    가림 -> 분석 "허용된 문장" as security
+    분석 -> 기록 "추출 결과" as emphasis

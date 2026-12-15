@@ -1,0 +1,5 @@
+architecture 구매 서비스:
+    client 신청자 "신청자"
+    service 업무 "구매 업무"
+    database 기록 "처리 기록"
+    신청자 -> 업무 -> 기록

@@ -1,0 +1,14 @@
+network "전용 업무망" {
+    theme dark
+    cloud 기관 "기관망"
+    router 경계 "경계 라우터"
+    switch 분배 "분배 스위치"
+    server 업무 "업무 서버"
+    storage 파일 "공유 저장소"
+    shape 경계 "mxgraph.networks.router"
+
+    기관 -> 경계 "전용선" as logical
+    경계 -> 분배 as physical
+    분배 -> 업무 "업무망" as physical
+    분배 -> 파일 "저장망" as physical
+}

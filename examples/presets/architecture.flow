@@ -1,0 +1,16 @@
+architecture "기관별 문서 분석" {
+    group 내부 "기관 내부"
+    group 전용 "전용 환경"
+
+    client 연계 "문서 연계" in 내부
+    gateway 게이트 "분석 API" in 전용
+    service 분석 "분석기" in 전용
+    database 이력 "검토 이력" in 전용
+    owner 분석 "분석 운영팀"
+    property 분석 environment "production"
+    property 이력 classification "internal"
+
+    연계 -> 게이트 "허용된 입력" as sync
+    게이트 -> 분석 "분석 요청" as async
+    분석 -> 이력 "결과 저장"
+}

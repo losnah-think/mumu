@@ -1,0 +1,8 @@
+@startgantt
+title 기관 시스템 전환 일정
+Project starts 2026-12-14
+[자료 점검] lasts 3 days
+[시험 이관] starts at [자료 점검]'s end and lasts 2 days
+[결과 대조] starts at [시험 이관]'s end and lasts 3 days
+[운영 전환] happens at [결과 대조]'s end
+@endgantt

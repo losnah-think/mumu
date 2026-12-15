@@ -1,0 +1,8 @@
+timeline 결제 서비스 복구:
+    evidence illustrative
+    lane 배포:
+        배포 = 10:00 change 배포 시작
+        복원 = 10:12 action 이전 버전 복원
+    lane 모니터링:
+        감지 = 10:04 alert 오류 감지
+        정상 = 10:20 recovery 정상 확인

@@ -1,0 +1,10 @@
+sysml "근거 추적 요구사항" {
+    requirement 근거 "노드별 원문 추적"
+    field 근거 "REQ-01"
+    field 근거 "각 단계의 근거 행을 보존한다."
+    block 추출기 "단계 추출기"
+    field 추출기 "원문 행 번호 : int"
+    testcase 대조 "근거 대조 시험"
+    추출기 -> 근거 "충족" as satisfy
+    대조 -> 근거 "검증" as verify
+}

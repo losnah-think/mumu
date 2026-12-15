@@ -1,0 +1,64 @@
+<header>
+  <button id="menu" title="탐색 패널" aria-controls="panel" aria-expanded="true">
+    <!-- MUMU icon -->
+  </button>
+  <h1></h1>
+  <nav aria-label="보기와 저장">
+    <button id="guide" title="사용 방법 (?)" aria-label="사용 방법">?</button>
+    <button id="theme" title="밝은 화면과 어두운 화면 전환" aria-label="어두운 화면" aria-pressed="false">◐</button>
+    <button id="motion" title="연결선 흐름 표시" aria-pressed="false">흐름</button>
+    <button id="stage" title="발표 화면 (P)" aria-pressed="false">발표</button>
+    <details id="exports">
+      <summary>내보내기 ⌄</summary>
+      <div class="popup">
+        <button data-export="svg">SVG 벡터 그림 · 자동 테마</button>
+        <button data-export="png">PNG 그림</button>
+        <button data-export="jpeg">JPEG 그림</button>
+        <button data-export="webp">WebP 그림</button>
+        <button data-export="copy">PNG 복사</button>
+        <hr>
+        <button data-export="card">공유 카드 · 1200 × 630</button>
+        <button data-export="selection" disabled>경로 · 연결 범위 카드</button>
+        <button data-export="webm">흐름 영상 · WebM</button>
+      </div>
+    </details>
+  </nav>
+</header>
+<aside id="panel" aria-label="탐색 패널">
+  <section id="overview">
+    <div class="row"><strong id="type"></strong><small id="counts"></small></div>
+    <input type="search" id="search" placeholder="이름, ID, 담당, 연결 검색" aria-label="항목 검색">
+    <select id="lens" aria-label="유형별로 보기"><option value="">모든 유형</option></select>
+    <details id="checks" hidden><summary></summary><div></div></details>
+    <div class="row"><h2 id="result"></h2><button id="lensLink" hidden>링크 복사</button><button id="reset" hidden>초기화</button></div>
+    <div id="list"></div>
+  </section>
+  <section id="details" hidden>
+    <div class="row"><button id="back">‹ 전체 목록</button><button id="link">링크 복사</button></div>
+    <div id="facts"></div>
+  </section>
+</aside>
+<footer>
+  <div class="bar">
+    <button id="prev" aria-label="이전 단계">‹</button>
+    <button id="play" aria-label="순서대로 재생" aria-pressed="false">▶</button>
+    <button id="next" aria-label="다음 단계">›</button>
+    <output id="step"></output>
+  </div>
+  <div class="bar">
+    <button id="minus" aria-label="축소">−</button>
+    <button id="zoom" title="원래 크기"></button>
+    <button id="plus" aria-label="확대">＋</button>
+    <button id="fit" title="전체 보기 (0)">맞춤</button>
+  </div>
+</footer>
+<div id="caption" hidden></div>
+<div id="notice" role="status" hidden></div>
+<dialog id="help" aria-labelledby="helpTitle">
+  <div class="row"><h2 id="helpTitle">그림 읽기</h2><form method="dialog"><button>닫기</button></form></div>
+  <p>항목이나 연결선을 선택해 문법 행, 근거와 관계를 확인하세요. 앞뒤 연결은 문법의 출발·도착 순서를 따릅니다. 경로는 연결 수가 가장 적은 경로 한 가지를 표시합니다.</p>
+  <p>그림을 끌어서 옮깁니다. 휠이나 두 손가락으로 확대합니다. 175% 이상에서 목록에 설명을 표시합니다. 왼쪽 위 로고로 탐색 패널을 열고 닫습니다.</p>
+  <p>← → 이전·다음 단계　P 발표　/ 검색<br>＋ − 확대·축소　0 전체 보기　Esc 닫기</p>
+  <p>재생은 선언 순서로 한 번 진행합니다. 시퀀스는 메시지 순서, 시간 그림은 시작 시각 순서입니다. 실제 실행 기록과 구분하세요.</p>
+  <p>그림 파일에는 전체 구조가 담깁니다. 선택한 경로나 연결 범위를 공유하려면 전용 카드를 사용하세요. 링크는 같은 HTML 파일을 연 환경에서 작동합니다.</p>
+</dialog>

@@ -1,0 +1,4 @@
+view mermaid pie:
+    title "pie title " label "운영 비용"
+    slice "    \"" name "개발" "\" : " number "40"
+    slice "    \"" name "유지" "\" : " number "60"

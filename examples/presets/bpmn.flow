@@ -1,0 +1,16 @@
+bpmn "지출 승인" {
+    lane 기안부서 "기안 부서"
+    lane 예산팀 "예산팀"
+
+    start 접수 "신청" in 기안부서
+    user 확인 "예산 확인" in 예산팀
+    gateway 판정 "예산 범위 내" in 예산팀
+    service 지급 "지급 처리" in 예산팀
+    end 완료 "처리 완료" in 기안부서
+    end 보완 "보완 요청" in 기안부서
+
+    접수 -> 확인 -> 판정
+    판정 -> 지급 when "충족" as conditional
+    판정 -> 보완 when "초과" as default
+    지급 -> 완료
+}

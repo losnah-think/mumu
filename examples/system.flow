@@ -1,0 +1,17 @@
+mindmap "정보시스템 구축" {
+    "기획" {
+        "요구사항 분석"
+        "기능 명세"
+    }
+
+    "개발" {
+        "Frontend"
+        "Backend"
+        "Infrastructure"
+    }
+
+    "검증" {
+        "QA"
+        "UAT"
+    }
+}

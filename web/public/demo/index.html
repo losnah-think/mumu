@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>One order, four outcomes · MUMU</title>
+<meta name="description" content="Watch MUMU turn a checkout workflow into four editable diagrams, then change the decisions yourself.">
+<meta property="og:image" content="https://losnah-think.github.io/mumu/demo/cover.jpg">
+<link rel="icon" href="../mumu-icon.svg">
+<style>
+*{box-sizing:border-box}
+body{color:#101d38;background:#f5f8fc;font:16px/1.5 system-ui,sans-serif;margin:0}
+main{margin:auto;width:min(1040px,94vw);padding:24px 0}
+header,nav,footer{display:flex;align-items:center;flex-wrap:wrap;gap:12px 22px}
+header{justify-content:space-between}
+a{color:#084cb5;text-underline-offset:4px}
+a:hover{color:#003d9a}
+header a{display:flex;align-items:center}
+h1{font-size:clamp(24px,4vw,40px);line-height:1.12;letter-spacing:-.03em;margin:28px 0 18px}
+video{display:block;width:100%;aspect-ratio:16/9;border-radius:12px;background:#060d1b}
+nav{margin:20px 0 26px}
+nav a{background:#084cb5;color:#fff;font-weight:600;border-radius:8px;padding:10px 18px;text-decoration:none}
+nav a:hover{background:#003d9a;color:#fff}
+footer{border-top:1px solid #cfd9ea;padding:18px 0;font-size:14px}
+</style>
+</head>
+<body><main>
+<header><a href="../"><img width="120" height="32" alt="MUMU" src="../mumu.svg"></a><a href="https://github.com/losnah-think/mumu">GitHub ↗</a></header>
+<h1>One order, four outcomes</h1>
+<video controls playsinline preload="none" poster="cover.jpg" aria-label="One-minute CLI demo with music and on-screen commands" src="./mumu.mp4"></video>
+<nav aria-label="Open an example in the editor">
+<a href="../?example=rules">Edit the checkout rules →</a>
+<a href="../?example=atlas">Architecture</a>
+<a href="../?example=checkout">Sequence</a>
+<a href="../?example=orders">Data model</a>
+</nav>
+<p>At 0:14 the shopper orders two units. When stock is low, the store either queues a backorder or notifies the buyer. Otherwise it reserves the items. If payment fails, both units go back into stock.</p>
+<footer>
+<a href="https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-CLI-Branches-60s.mp4">Download video (60s)</a>
+<a href="https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-Flowchart-18s.mp4">Flowchart clip (18s)</a>
+<a href="https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-Branches-demo.zip">Source files and draw.io</a>
+</footer>
+</main></body></html>

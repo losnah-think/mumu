@@ -1,6 +1,10 @@
 import { formatOf } from './flow'
 import approval from '../../examples/easy/approval.flow?raw'
 import resubmit from '../../examples/easy/resubmit.flow?raw'
+import rules from '../../examples/commerce/rules.flow?raw'
+import atlas from '../../examples/commerce/atlas.flow?raw'
+import checkout from '../../examples/commerce/checkout.flow?raw'
+import orders from '../../examples/commerce/orders.flow?raw'
 import easyFirstFlow from '../../examples/easy/first.flow?raw'
 import easyPurchaseFlow from '../../examples/easy/purchase.flow?raw'
 import easyLoopFlow from '../../examples/easy/loop.flow?raw'
@@ -38,6 +42,10 @@ export const starters = [
   { name: '쉬운 문법 · 구매 승인', flow: easyFirstFlow },
   { name: 'English · Purchase request', flow: approval },
   { name: 'English · Revise and resubmit', flow: resubmit },
+  { name: '커머스 · 재고와 결제 분기', flow: rules },
+  { name: '커머스 · 주문 시스템 전체 구조', flow: atlas },
+  { name: '커머스 · 결제 승인부터 출고까지', flow: checkout },
+  { name: '커머스 · 주문 데이터 모델', flow: orders },
   { name: '쉬운 문법 · 보완 후 재요청', flow: easyPurchaseFlow },
   { name: '쉬운 문법 · 민원 보완 반복', flow: easyLoopFlow },
   { name: '쉬운 문법 · 정보시스템 기획', flow: easyTopicsFlow },
@@ -75,6 +83,10 @@ export function initialFlow() {
   switch (new URLSearchParams(location.search).get('example')) {
     case 'approval': return approval
     case 'resubmit': return resubmit
+    case 'rules': return rules
+    case 'atlas': return atlas
+    case 'checkout': return checkout
+    case 'orders': return orders
     case 'purchase': return easyPurchaseFlow
     default: return easyFirstFlow
   }

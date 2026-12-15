@@ -1,0 +1,39 @@
+.local-ai {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dx-space-3);
+  min-width: 0;
+  overflow: auto;
+  padding: 6px;
+  margin: -6px;
+}
+.local-ai > * { flex: none; min-width: 0 }
+.local-ai .local-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--dx-space-3);
+  padding: var(--dx-space-3);
+  border-radius: var(--dx-radius-md);
+  background: var(--selected);
+  color: var(--dx-brand);
+}
+.local-ai .local-note.external { color: var(--dx-ink); background: var(--dx-surface); font: var(--dx-caption); overflow-wrap: anywhere }
+.local-note.external strong, .local-note.external svg { color: var(--dx-warning) }
+.local-note.external p + p { margin-top: var(--dx-space-1) }
+.local-note svg { margin-top: 3px; flex-shrink: 0 }
+.local-ai label { font: var(--dx-label); min-width: 0 }
+.local-ai input, .local-ai textarea { display: block; margin: 4px 0 0; font: 14px/1.5 var(--dx-font) }
+.local-ai textarea { resize: vertical; min-height: 96px; max-height: 46dvh }
+.local-ai .local-source { font: 14px/1.6 ui-monospace, monospace; tab-size: 4 }
+.local-ai .link { padding-inline: 8px }
+.local-ai .link[aria-pressed=true] { background: var(--selected) }
+.local-fields { display: grid; grid-template-columns: 1.2fr 1fr; gap: var(--dx-space-3) }
+.local-model-row small { overflow-wrap: anywhere }
+.local-ai .local-valid { display: flex; gap: 6px; color: var(--dx-good); align-items: center }
+.local-ai [role=status] p { color: var(--dx-warning) }
+.local-actions { flex-wrap: wrap }
+.local-actions .primary { margin-left: auto }
+@media (max-width: 520px) {
+  .local-fields { grid-template-columns: 1fr }
+  .local-ai input, .local-ai textarea { font-size: 16px }
+}

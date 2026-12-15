@@ -1,0 +1,184 @@
+erd "Order management" {
+    theme dark
+
+    table addresses "Addresses"
+    position addresses 0 0
+    style addresses "#0E3049" "#4FD5FC" "#D0F8FF"
+    field addresses "PK  address_id"
+    field addresses "FK  customer_id"
+    field addresses "city"
+    field addresses "postal_code"
+
+    table customers "Customers"
+    position customers 379 0
+    style customers "#0E3049" "#4FD5FC" "#D0F8FF"
+    field customers "PK  customer_id"
+    field customers "email"
+    field customers "region"
+    field customers "joined_at"
+
+    table carts "Carts"
+    position carts 758 0
+    style carts "#102854" "#467EFF" "#DBECFF"
+    field carts "PK  cart_id"
+    field carts "FK  customer_id"
+    field carts "currency"
+    field carts "expires_at"
+
+    table cart_items "Cart items"
+    position cart_items 1137 0
+    style cart_items "#102854" "#467EFF" "#DBECFF"
+    field cart_items "PK  cart_item_id"
+    field cart_items "FK  cart_id"
+    field cart_items "FK  sku_id"
+    field cart_items "quantity"
+
+    table stock "Stock"
+    position stock 1516 0
+    style stock "#0B3D46" "#2ADDBC" "#C9FFF4"
+    field stock "PK  stock_id"
+    field stock "FK  sku_id"
+    field stock "FK  warehouse_id"
+    field stock "available"
+
+    table events "Order events"
+    position events 0 250
+    style events "#0E3049" "#4FD5FC" "#D0F8FF"
+    field events "PK  event_id"
+    field events "FK  order_id"
+    field events "event_type"
+    field events "created_at"
+
+    table orders "Orders"
+    position orders 379 250
+    style orders "#1244A5" "#79B3FF" "#FFFFFF"
+    field orders "PK  order_id"
+    field orders "FK  customer_id"
+    field orders "status"
+    field orders "total_cents"
+
+    table items "Order items"
+    position items 758 250
+    style items "#1244A5" "#79B3FF" "#FFFFFF"
+    field items "PK  item_id"
+    field items "FK  order_id"
+    field items "FK  sku_id"
+    field items "quantity"
+
+    table skus "SKUs"
+    position skus 1137 250
+    style skus "#102854" "#467EFF" "#DBECFF"
+    field skus "PK  sku_id"
+    field skus "FK  product_id"
+    field skus "sku_code"
+    field skus "price_cents"
+
+    table warehouses "Warehouses"
+    position warehouses 1516 250
+    style warehouses "#0B3D46" "#2ADDBC" "#C9FFF4"
+    field warehouses "PK  warehouse_id"
+    field warehouses "region"
+    field warehouses "capacity"
+    field warehouses "timezone"
+
+    table invoices "Invoices"
+    position invoices 0 500
+    style invoices "#0B3D46" "#2ADDBC" "#C9FFF4"
+    field invoices "PK  invoice_id"
+    field invoices "FK  payment_id"
+    field invoices "tax_cents"
+    field invoices "issued_at"
+
+    table payments "Payments"
+    position payments 379 500
+    style payments "#0B3D46" "#2ADDBC" "#C9FFF4"
+    field payments "PK  payment_id"
+    field payments "FK  order_id"
+    field payments "amount_cents"
+    field payments "status"
+
+    table allocations "Allocations"
+    position allocations 758 500
+    style allocations "#0E3049" "#4FD5FC" "#D0F8FF"
+    field allocations "PK  allocation_id"
+    field allocations "FK  item_id"
+    field allocations "FK  shipment_id"
+    field allocations "quantity"
+
+    table products "Products"
+    position products 1137 500
+    style products "#102854" "#467EFF" "#DBECFF"
+    field products "PK  product_id"
+    field products "FK  category_id"
+    field products "name"
+    field products "description"
+
+    table categories "Categories"
+    position categories 1516 500
+    style categories "#102854" "#467EFF" "#DBECFF"
+    field categories "PK  category_id"
+    field categories "name"
+    field categories "slug"
+    field categories "sort_order"
+
+    table lines "Invoice lines"
+    position lines 0 750
+    style lines "#0B3D46" "#2ADDBC" "#C9FFF4"
+    field lines "PK  line_id"
+    field lines "FK  invoice_id"
+    field lines "quantity"
+    field lines "amount_cents"
+
+    table refunds "Refunds"
+    position refunds 379 750
+    style refunds "#0B3D46" "#2ADDBC" "#C9FFF4"
+    field refunds "PK  refund_id"
+    field refunds "FK  payment_id"
+    field refunds "amount_cents"
+    field refunds "reason"
+
+    table shipments "Shipments"
+    position shipments 758 750
+    style shipments "#0E3049" "#4FD5FC" "#D0F8FF"
+    field shipments "PK  shipment_id"
+    field shipments "carrier"
+    field shipments "destination"
+    field shipments "shipped_at"
+
+    table parcels "Parcels"
+    position parcels 1137 750
+    style parcels "#0E3049" "#4FD5FC" "#D0F8FF"
+    field parcels "PK  parcel_id"
+    field parcels "FK  shipment_id"
+    field parcels "weight_g"
+    field parcels "tracking_no"
+
+    table tracking "Tracking events"
+    position tracking 1516 750
+    style tracking "#0E3049" "#4FD5FC" "#D0F8FF"
+    field tracking "PK  scan_id"
+    field tracking "FK  parcel_id"
+    field tracking "event_type"
+    field tracking "location"
+
+    customers -> addresses as one_to_many
+    customers -> carts as one_to_many
+    carts -> cart_items as one_to_many
+    cart_items -> skus as many_to_one
+    stock -> skus as many_to_one
+    stock -> warehouses as many_to_one
+    orders -> events as one_to_many
+    customers -> orders as one_to_many
+    orders -> items as one_to_many
+    skus -> items as one_to_many
+    skus -> products as many_to_one
+    payments -> invoices as one_to_many
+    orders -> payments as one_to_many
+    items -> allocations as one_to_many
+    allocations -> shipments as many_to_one
+    categories -> products as one_to_many
+    invoices -> lines as one_to_many
+    payments -> refunds as one_to_many
+    shipments -> parcels as one_to_many
+    parcels -> tracking as one_to_many
+}

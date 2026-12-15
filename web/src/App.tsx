@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import {
   PanelsTopLeft, Files, Presentation, Plus, Copy, Trash2, BookOpen, Braces, Monitor, Check, ChevronDown, CircleAlert, CircleCheck, FileJson, Workflow,
   Download, FileCode2, FileImage, FolderOpen, GitCompareArrows,
-  Layers, LoaderCircle, Save, TriangleAlert, X,
+  Layers, LoaderCircle, Save, TriangleAlert, X, Sparkles, GitBranch,
 } from 'lucide-react'
 import {
   acceptedFiles, download, editOriginal, editorText, formatOf, formats, isExternal,
@@ -11,6 +11,8 @@ import {
 } from './flow'
 import type { Page, ExportType, Format, Kind, Preview } from './flow'
 import Board from './Board'
+import LocalAI from './LocalAI'
+import GitHubPanel, { type GithubSession } from './GitHubPanel'
 import Workbench from './Workbench'
 import {issueTitle} from './issues'
 import {encodeProject, isArchify, isXml, openFiles, pageInputs, updateOriginal, verifyDrawio} from './project'
@@ -22,7 +24,7 @@ import { Editor } from './Editor'
 import { initialFlow, starters } from './examples'
 import './style.css'
 
-type Panel = 'workbench' | 'reader' | 'compare' | 'help' | 'pages' | 'quality' | null
+type Panel = 'workbench' | 'reader' | 'compare' | 'help' | 'pages' | 'quality' | 'ai' | 'github' | null
 type Version = { flow: string; name: string }
 
 function App() {
@@ -42,6 +44,7 @@ function App() {
   const [expanded, expand] = useState(false)
   const [changes, showChanges] = useState(false)
   const [panel, openPanel] = useState<Panel>(null)
+  const [github, setGithub] = useState<GithubSession>()
   const [busy, setBusy] = useState(false)
   const [audit, showAudit] = useState<Audit>()
   const [epoch, reset] = useState(0)
@@ -157,7 +160,8 @@ function App() {
     return !dirty || window.confirm(book ? '전체 페이지를 저장했는지 확인하세요. 지금 문서를 닫을까요?' : '저장하지 않은 변경 사항이 있습니다. 지금 작업을 닫을까요?')
   }
 
-  function replace(value: string, lines: string[] = [], name = '') {
+  function replace(value: string, lines: string[] = [], name = '', sameProject = false) {
+    setGithub(g => g?.last && !(sameProject && /\.flowproj$/i.test(g.last.path)) ? {...g, last:undefined} : g)
     edit(value)
     setBook(undefined)
     setFiles([])
@@ -221,7 +225,7 @@ function App() {
   function activate(items: Page[], index: number, changed: boolean, originals=files) {
     const page = items[index]
     const file = page.file===undefined ? undefined : originals[page.file]
-    replace(page.flow, page.lines, file?.name)
+    replace(page.flow, page.lines, file?.name, changed || originals===files)
     setFiles(originals)
     setSaved(page.flow)
     setBook({ pages: items, index, changed })
@@ -260,6 +264,21 @@ function App() {
     }
     await encodeProject(combined)
     activate(combined.pages,combined.index,true,combined.files)
+  }
+
+  async function addDraft(value:string, name:string) {
+    const next = [...pages, {name, flow:value, warnings:[]}]
+    await encodeProject({files,pages:next,index:pages.length})
+    if (latest.current!==flow || !modal.current?.open) throw new Problem('문서가 변경되어 추가를 취소했습니다.')
+    activate(next,pages.length,true)
+    notify('초안을 새 페이지에 추가했습니다. 조건과 종료 경로를 확인하세요.')
+  }
+
+  async function openGithubFile(file: File, signal:AbortSignal) {
+    const next = await openFiles([file])
+    signal.throwIfAborted()
+    if (latest.current!==flow || !confirmReplace()) throw new Problem('기존 문서를 유지했습니다.')
+    activate(next.pages,next.index,false,next.files)
   }
 
   function saveProject() {
@@ -403,9 +422,12 @@ function App() {
         <button title="파일 열기" aria-label="파일 열기" disabled={busy} onClick={() => upload.current?.click()}><FolderOpen /><span>열기</span></button>
         <button title="통합 작업" aria-label="통합 작업" className="bench-start" disabled={busy} onClick={()=>{notify('');openPanel('workbench')}}><PanelsTopLeft/><span>통합 작업</span></button>
         <button title="버전 비교" aria-label="버전 비교" disabled={busy} onClick={() => openPanel('compare')}><GitCompareArrows /><span>버전 비교</span></button>
+        <button className="github-start" title="GitHub 열기 및 저장" aria-label="GitHub 열기 및 저장" disabled={busy}
+          onClick={()=>{notify('');openPanel('github')}}><GitBranch/><span>{github?'@'+github.login:'GitHub'}</span></button>
         <details>
           <summary className="primary" aria-label="내보내기"><Download />내보내기<ChevronDown /></summary>
           <div className="menu right exports">
+            <button disabled={busy} onClick={()=>{notify('');openPanel('github')}}><GitBranch/>GitHub에 저장</button>
             <button disabled={busy} onClick={saveProject}><Files/>프로젝트 (.flowproj)</button>
             {structured && <button disabled={busy || !ready} onClick={restoreSyntax}><FileCode2/>원문 복원 (.{structured.language==='mermaid'?'mmd':'puml'})</button>}
             {drawio && <button disabled={busy} onClick={saveOriginal}><Save/>원본 서식 유지</button>}
@@ -435,6 +457,7 @@ function App() {
       <section className="sidebar" aria-label="편집 도구" hidden={expanded}>
         <div className="tabs">
           <strong className="editor-title"><Braces />문법 편집</strong>
+          <button className="ai-start" disabled={busy} onClick={()=>{notify('');openPanel('ai')}}><Sparkles/>AI로 그리기</button>
           {(book || format === 'flow') && <button className="icon pages" aria-label="페이지 관리" title="페이지 관리" onClick={() => openPanel('pages')}>
             <Files />{book && <small>{current + 1}/{pages.length}</small>}
           </button>}
@@ -510,10 +533,17 @@ function App() {
       <span><Monitor /><span>브라우저에서 실행 중</span></span>
       <span>{format !== 'flow' ? formats[format] + ' · 원문 편집으로 문구 수정' : structured ? '필드 편집 · 연결 참조 동시 변경 · 자동 배치' : source.length ? '원문 ' + source.length + '행 · 노드를 선택해 근거 확인' : '노드 선택으로 이름 수정 · 끌어서 위치 조정'}</span>
     </footer>
-    <dialog className={panel==='reader' ? 'reader-frame' : panel==='workbench' ? 'tools unified' : panel === 'quality' ? 'tools' : undefined} ref={modal} aria-labelledby="dialog-title" onCancel={() => openPanel(null)}>
-      <div className="row"><h2 id="dialog-title">{panel==='reader' ? '탐색·발표' : panel==='workbench' ? '통합 작업' : panel === 'quality' ? '품질 검사' : panel === 'pages' ? '페이지 관리' : panel === 'compare' ? '버전 비교' : '사용 방법'}</h2>
+    <dialog className={panel==='reader' ? 'reader-frame' : panel==='workbench' ? 'tools unified' : panel === 'quality' || panel==='ai' || panel==='github' ? 'tools' : undefined} ref={modal} aria-labelledby="dialog-title" onCancel={() => openPanel(null)}>
+      <div className="row"><h2 id="dialog-title">{panel==='ai' ? 'AI로 그리기' : panel==='github' ? 'GitHub 열기 및 저장' : panel==='reader' ? '탐색·발표' : panel==='workbench' ? '통합 작업' : panel === 'quality' ? '품질 검사' : panel === 'pages' ? '페이지 관리' : panel === 'compare' ? '버전 비교' : '사용 방법'}</h2>
         <button className="icon" aria-label="닫기" onClick={() => openPanel(null)}><X /></button>
       </div>
+      {panel==='ai' && <LocalAI onAdd={addDraft}/>}
+      {panel==='github' && <GitHubPanel session={github} update={setGithub} title={title} flow={flow} ext={ext}
+        project={()=>encodeProject({files,pages,index:current})} open={openGithubFile}
+        saved={all=>{
+          if (all || !book) setSaved(flow)
+          if (all && book) setBook({...book,changed:false})
+        }}/>}
       {panel==='reader' && <iframe title="현재 그림 탐색" sandbox="allow-scripts allow-downloads" srcDoc={reader}/>}
       {panel==='workbench' && <Workbench files={files} pages={pages} index={current}
         busy={busy} current={ready?result:undefined} save={saveProject} restore={restoreOriginal} convert={convert} append={appendDocuments}
@@ -557,7 +587,7 @@ function App() {
       {panel === 'quality' && audit && <Quality title={title} busy={busy} audit={audit}
         check={auditDiagram} jump={line => { openPanel(null); jump(line) }} />}
       {panel === 'help' && <>
-        <p><a href="https://github.com/losnah-think/mumu#codex" target="_blank" rel="noopener noreferrer">Codex 스킬 설치</a> · <a href="https://github.com/losnah-think/mumu/blob/main/README.en.md" target="_blank" rel="noopener noreferrer">English guide</a></p>
+        <p><a href="https://github.com/losnah-think/mumu#codex" target="_blank" rel="noopener noreferrer">Codex · Claude Code 스킬</a> · <a href="https://github.com/losnah-think/mumu/blob/main/README.en.md" target="_blank" rel="noopener noreferrer">English guide</a></p>
         <p>파일 열기에서 Archify 다이어그램 JSON과 draw.io 파일(.drawio, .drawio.svg, .xml)을 불러올 수 있습니다. 교환 파일은 UTF-8로 최대 8 MiB입니다. 변환 후 원본과 대조하세요.</p>
         <p>Flow에서 페이지 관리로 추가·복제·이름 변경·삭제가 가능합니다. 내보내기의 탐색형 뷰어는 인터넷 없이 열립니다. 편집용 파일에는 문법과 주석, HTML에는 구조와 근거 정보가 포함되니 공유 전에 확인하세요.</p>
         <p><b>Flow로 시작하기</b> · 첫 줄에 <code>flow 구매 승인:</code>을 쓰고 Enter를 누르세요. 한 줄에 업무를 하나씩 쓰면 순서대로 연결됩니다. 빈 줄에서 Backspace를 누르면 한 단계 내어씁니다.</p>

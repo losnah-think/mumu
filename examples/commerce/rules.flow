@@ -1,0 +1,68 @@
+flow "Checkout rules" {
+    theme dark
+    direction down
+
+    start cart "Buy 2 units"
+    decision stock "In stock?"
+    task policy "Check policy"
+    task hold "Reserve stock"
+    decision wait "Backorder?"
+    decision pay "Payment?"
+    task notify "Notify buyer"
+    task queue "Queue request"
+    task free "Release stock"
+    task create "Create order"
+    end stop "Unavailable"
+    end later "Backordered"
+    end cancel "Cancelled"
+    end ship "Ship order"
+
+    cart -> stock
+    stock -> policy when "[stock < 2]"
+    stock -> hold when "[stock ≥ 2]"
+    policy -> wait
+    wait -> notify when "[blocked]"
+    wait -> queue when "[allowed]"
+    hold -> pay
+    pay -> free when "[declined]"
+    pay -> create when "[approved]"
+    notify -> stop
+    queue -> later
+    free -> cancel
+    create -> ship
+
+    style cart "#1348C1" "#76AEFF" "#FFFFFF"
+    style stock "#14399B" "#70ABFF" "#FFFFFF"
+    style wait "#14399B" "#70ABFF" "#FFFFFF"
+    style pay "#14399B" "#70ABFF" "#FFFFFF"
+    style policy "#103657" "#76AEFF" "#F3F8FF"
+    style hold "#103657" "#76AEFF" "#F3F8FF"
+    style notify "#4A2F14" "#FFBF60" "#FFF0D8"
+    style queue "#302751" "#BB9BFF" "#F2E6FF"
+    style free "#552535" "#FF8398" "#FFE0E6"
+    style create "#064037" "#48F5C6" "#CBFFF0"
+    style stop "#4A2F14" "#FFBF60" "#FFF0D8"
+    style later "#302751" "#BB9BFF" "#F2E6FF"
+    style cancel "#552535" "#FF8398" "#FFE0E6"
+    style ship "#064037" "#48F5C6" "#CBFFF0"
+
+    position cart 0 0
+    position stock 0 100
+    position policy -288 222
+    position hold 288 222
+    position wait -288 331
+    position pay 288 331
+    position notify -432 474
+    position queue -144 474
+    position free 144 474
+    position create 432 474
+    position stop -432 568
+    position later -144 568
+    position cancel 144 568
+    position ship 432 568
+
+    require create after hold
+    require ship after create
+    require free after hold
+    require queue after policy
+}

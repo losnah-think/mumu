@@ -1,0 +1,35 @@
+sequence "Checkout to fulfillment" {
+    theme dark
+
+    actor web "Web store"
+    object checkout "Checkout"
+    object inventory "Inventory"
+    object payments "Payments"
+    object orders "Orders"
+    object bus "Order bus"
+    object fulfillment "Fulfillment"
+    object carrier "Carrier API"
+
+    style web "#103951" "#43D9F4" "#D0FCFF"
+    style checkout "#1548B8" "#70ADFF" "#FFFFFF"
+    style inventory "#10294E" "#548EFF" "#DDF0FF"
+    style payments "#0A4147" "#26E3BE" "#C9FFF2"
+    style orders "#1548B8" "#70ADFF" "#FFFFFF"
+    style bus "#103951" "#43D9F4" "#D0FCFF"
+    style fulfillment "#10294E" "#548EFF" "#DDF0FF"
+    style carrier "#0A4147" "#26E3BE" "#C9FFF2"
+
+    web -> checkout "Submit order" as sync
+    checkout -> inventory "Reserve stock" as sync
+    inventory -> checkout "Stock held" as return
+    checkout -> payments "Authorize payment" as sync
+    payments -> checkout "Payment authorized" as return
+    checkout -> orders "Create order" as sync
+    orders -> bus "Order created" as async
+    orders -> checkout "Order ID" as return
+    checkout -> web "Order confirmed" as return
+    bus -> fulfillment "Prepare shipment" as async
+    fulfillment -> carrier "Book pickup" as sync
+    carrier -> fulfillment "Tracking ID" as return
+    fulfillment -> bus "Shipment booked" as async
+}

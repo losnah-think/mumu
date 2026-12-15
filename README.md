@@ -1,12 +1,42 @@
-<img align="right" width="80" src="web/public/mumu-icon.svg" alt="MUMU">
+<img align="right" width="80" src="web/public/mumu-avatar.png" alt="MUMU">
 
 # MUMU
 
-업무 절차를 한 줄씩 적으면 MUMU가 흐름도를 그립니다. 그림에서 조건이나 단계 이름을 고치면 원문도 함께 바뀝니다. 웹 편집기와 명령줄 도구는 같은 Rust 엔진을 사용하며, [Codex 스킬](skills/mumu/SKILL.md)로도 그림을 만들고 검증할 수 있습니다.
+**[주문 흐름도 열기](https://losnah-think.github.io/mumu/?example=rules)** · [60초 영상 보기](https://losnah-think.github.io/mumu/demo/) · [English guide](README.en.md) · [AI로 그리기](#model-api) · [GitHub 저장](#github-save) · [Codex와 Claude Code](#agent-skill) · [CLI로 재현하기](#cli) · [다이어그램 17종](docs/language.md)
 
-**[웹에서 바로 그리기](https://losnah-think.github.io/mumu/)** · [Try an English example](https://losnah-think.github.io/mumu/?example=approval) · [English guide](README.en.md) · [Codex에 연결](#codex) · [CLI 설치](#cli) · [다이어그램 17종](docs/language.md)
+MUMU는 업무 절차를 그리는 오픈소스 편집기이자 [에이전트 스킬](skills/mumu/SKILL.md)입니다. 절차를 한 줄씩 적으면 그림이 바뀌고, 그림에서 단계 이름을 바꾸면 원문도 바뀝니다. 브라우저와 CLI가 같은 Rust 엔진으로 분기와 종료 경로를 검사합니다.
 
-[![그림에서 Review budget을 바꾸면 원문 3행이 함께 바뀌는 모습](docs/demo.gif)](https://losnah-think.github.io/mumu/?example=approval)
+[![재고량과 카드 승인 여부에 따라 주문 한 건이 네 가지 결과로 갈리는 모습](docs/branches.gif)](https://losnah-think.github.io/mumu/demo/)
+
+**다운로드** · [전체 60초 MP4](https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-CLI-Branches-60s.mp4) · [조건 분기 18초 MP4](https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-Flowchart-18s.mp4) · [예제 원본과 결과물 ZIP](https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-Branches-demo.zip)
+
+## 주문 한 건이 네 가지 결과로 갈리는 이유
+
+고객이 상품 두 개를 주문했습니다. 재고를 확보한 뒤 카드 승인이 거절되면, 잡아 둔 두 개는 어떻게 될까요? [순서도에서 직접 확인해 보세요.](https://losnah-think.github.io/mumu/?example=rules) **Payment?**에서 `[declined]`를 따라가면 **Release stock**을 거친 뒤 주문이 취소됩니다.
+
+| 재고 | 다음 조건 | 처리 결과 |
+| --- | --- | --- |
+| 2개 미만 | 예약 주문 불가 | 구매자에게 주문 불가 안내 |
+| 2개 미만 | 예약 주문 허용 | 입고 대기열에 등록 |
+| 2개 이상 | 결제 거절 | 재고 2개를 풀고 주문 취소 |
+| 2개 이상 | 결제 승인 | 주문 생성 후 출고 |
+
+영상에서는 가상의 쇼핑몰을 네 장의 다이어그램으로 나눴습니다. 실제 CLI 명령과 결과를 바탕으로 화면 전환과 경로 강조를 연출했습니다. 대괄호 안의 조건은 화살표에 표시되는 문구입니다. MUMU는 실제 재고 조회나 결제 처리를 수행하지 않습니다.
+
+| 영상 구간 | 브라우저에서 열기 | 확인할 내용 | 편집 원본 |
+| --- | --- | --- | --- |
+| 00–14초 | [시스템 구성도](https://losnah-think.github.io/mumu/?example=atlas) | 노드 96개와 연결 132개로 구성한 서비스 지도 | [atlas.flow](examples/commerce/atlas.flow) |
+| 14–32초 | [주문 순서도](https://losnah-think.github.io/mumu/?example=rules) | 판단 3개, 조건 6개, 결과 4개 | [rules.flow](examples/commerce/rules.flow) |
+| 32–36초 | [시퀀스 다이어그램](https://losnah-think.github.io/mumu/?example=checkout) | 결제 승인 경로의 참여자 8개와 메시지 13개 | [checkout.flow](examples/commerce/checkout.flow) |
+| 36–40초 | [주문 ERD](https://losnah-think.github.io/mumu/?example=orders) | 테이블 20개, 필드 80개와 주문 ID의 연결 | [orders.flow](examples/commerce/orders.flow) |
+
+40초부터는 순서도의 품질을 검사하고 네 장을 편집 가능한 `system.drawio` 파일 하나로 내보냅니다.
+
+### 한 줄 바꿔서 필수 절차 검사하기
+
+1. [주문 순서도](https://losnah-think.github.io/mumu/?example=rules) 왼쪽 28행의 `pay -> create when "[approved]"`를 `pay -> ship when "[approved]"`로 바꿔 보세요.
+2. **검토 결과**에서 **필수 절차 우회**를 확인하세요. `require ship after create`는 주문 생성이 출고보다 먼저 이뤄져야 한다는 규칙입니다. 방금 바꾼 경로는 결제 승인 후 주문 생성 없이 바로 출고됩니다.
+3. `ship`을 다시 `create`로 돌리면 세 가지 진단이 사라집니다. 아래 [CLI 예제](#cli)로 같은 규칙을 자동 검사할 수 있습니다.
 
 ## 첫 번째 흐름도
 
@@ -25,45 +55,104 @@ flow 구매 승인:
 
 반려한 뒤 어떻게 처리할까요? [바로 종료](https://losnah-think.github.io/mumu/)와 [보완 후 재요청](https://losnah-think.github.io/mumu/?example=purchase)을 비교해 보세요. 재요청 예제에는 `goto 요청`이 있어 반복 경로가 표시됩니다. 승인하면 발주서를 만들고 정상적으로 끝납니다.
 
+[![그림에서 Review budget을 바꾸면 원문 3행이 함께 바뀌는 모습](docs/demo.gif)](https://losnah-think.github.io/mumu/?example=approval)
+
 [들여쓰기 문법](docs/easy-flow.md)으로 마인드맵과 시퀀스 다이어그램도 그릴 수 있습니다.
 
+<a id="model-api"></a>
+
+## AI로 흐름도 초안 만들기
+
+[편집기](https://losnah-think.github.io/mumu/)에서 **AI로 그리기 → 로컬**을 선택하세요. 브라우저가 이 기기의 OpenAI 호환 API에 직접 연결합니다. 기본 편집과 렌더링에는 모델이나 API 키가 필요하지 않습니다.
+
+| 실행 중인 API | 편집기의 API 주소 | 연결 설정 |
+| --- | --- | --- |
+| [Ollama](https://docs.ollama.com/faq) | `http://127.0.0.1:11434/v1` | 공식 편집기를 쓸 때는 서버를 시작하기 전에 `OLLAMA_ORIGINS=https://losnah-think.github.io`를 설정하세요. |
+| [LM Studio](https://lmstudio.ai/docs/cli/serve/server-start) | `http://127.0.0.1:1234/v1` | 로컬 서버에서 CORS를 켜고 인증을 사용하는 경우 API 키를 입력하세요. |
+
+1. 로컬 서버에서 **대화형 모델**을 실행하세요. **모델 조회** 후 모델 ID를 고르거나 직접 입력하세요. 임베딩 전용 모델은 흐름도를 생성할 수 없습니다.
+2. **주문 예제**를 누르거나 업무 단계와 조건을 적고 **초안 생성**을 누르세요.
+3. 생성된 Flow 원문에서 조건, 종료 경로와 검토 항목을 확인하세요. 문법 오류는 이 창에서 직접 수정할 수 있습니다. **새 페이지로 추가**를 누르면 기존 페이지를 유지한 채 초안이 열립니다.
+
+연결에 실패하면 로컬 네트워크 접근 권한과 **모델 조회** 옆에 표시된 CORS 허용 출처를 확인하세요. 직접 빌드했다면 `http://127.0.0.1:4310` 등 실제 편집기 출처를 사용하세요. 서버는 이 기기에서만 접근하도록 두고 신뢰하는 출처만 허용하세요. 출처를 제한하기 어렵다면 인증을 켜세요. 로컬 서버의 기록·외부 전송 설정도 확인하세요.
+
+### 외부 모델을 선택할 때
+
+**AI로 그리기 → OpenAI** 또는 **Claude**에서 본인 API 키와 대화형 모델 ID를 입력하세요. **모델 조회**와 **초안 생성**은 각각 전송 전에 확인을 받습니다. 조회 시 키를, 생성 시 키와 모델 ID, 입력한 요청과 문법 안내를 제공사에 직접 보냅니다. 현재 편집 중인 문서는 자동으로 첨부하지 않습니다. 처리·보관은 제공사 정책에 따르며 비용이 발생할 수 있습니다.
+
+브라우저 확장 프로그램 등에 [API 키가 노출될 위험](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety)이 있습니다. 민감한 작업에는 로컬 모델을 권장합니다. 외부 API를 사용한다면 사용 한도를 둔 별도 키를 쓰세요. API를 바꾸거나 창을 닫으면 편집기가 입력한 키를 지웁니다. [API 요청 코드](web/src/localApi.ts)
+
+<a id="github-save"></a>
+
+## GitHub에서 열고 저장하기
+
+1. [공식 편집기](https://losnah-think.github.io/mumu/) 상단에서 **GitHub → GitHub 로그인**을 누르고 팝업에서 승인하세요. 로컬 빌드에서는 **내보내기**로 기기에 저장할 수 있습니다.
+2. **앱 설치 · 저장소 선택**에서 [MUMU Diagram](https://github.com/apps/mumu-diagram)의 **Only select repositories**를 선택하세요. 앱에는 지정한 저장소의 콘텐츠 읽기·쓰기와 메타데이터 읽기 권한이 필요합니다. 편집기로 돌아와 **저장소 새로고침**을 누르세요.
+3. 저장소와 파일 경로를 지정하세요. **현재 페이지**는 주석이 포함된 문법 파일(`diagrams/checkout.flow` 등, 최대 256 KiB), **전체 프로젝트**는 원본·전체 페이지·근거 행이 포함된 `.flowproj`(최대 1 MiB)입니다.
+4. **GitHub에 저장**을 누르고 공개 범위, 기본 브랜치와 경로를 확인한 뒤 승인하면 커밋됩니다. 공개 저장소에서는 파일과 변경 이력을 누구나 볼 수 있습니다. 기존 파일은 먼저 같은 경로에서 **열기**로 불러오세요. 이후 GitHub 쪽 파일이 바뀌면 덮어쓰기를 중단합니다.
+
+**자동 저장은 없습니다.** MUMU 서버에는 문서와 모델 키를 저장하지 않습니다. 서울 리전의 [로그인 함수](auth/api/exchange.mjs)는 일회용 인증 코드와 PKCE 검증값으로 토큰을 교환해 브라우저에 전달하고 보관하지 않습니다. 문서와 모델 키는 이 함수를 거치지 않습니다. 파일은 브라우저가 [GitHub API와 직접 교환](web/src/github.ts)합니다. 접근 토큰은 이 탭의 메모리에만 유지됩니다. **연결 해제**나 새로고침으로 탭의 연결을 끝낼 수 있으며, [앱 권한은 GitHub에서 관리](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps)하세요.
+
+<a id="agent-skill"></a>
 <a id="codex"></a>
+<a id="claude-code"></a>
 
-## Codex에 연결하기
+## Codex와 Claude Code에 스킬 설치하기
 
-Node.js와 Rust stable이 설치되어 있다면 프로젝트 폴더에서 스킬과 CLI를 설치하세요.
+프로젝트 폴더에서 Node.js로 사용할 에이전트의 스킬을 설치하세요.
+
+**Codex**
 
 ```sh
 npx skills add losnah-think/mumu --skill mumu --agent codex
+```
+
+**Claude Code**
+
+```sh
+npx skills add losnah-think/mumu --skill mumu --agent claude-code
+```
+
+두 에이전트 모두 렌더링과 검증에 같은 CLI를 사용합니다. Git과 Rust stable을 준비하고 한 번만 설치하세요.
+
+```sh
 cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu
 ```
 
-Codex에서 스킬 설치를 요청할 수도 있습니다.
+새 대화를 열고 **Codex에서는 `$mumu`**, **Claude Code에서는 `/mumu`** 뒤에 다음 요청을 붙여 보세요.
 
-> `$skill-installer`로 [losnah-think/mumu의 skills/mumu](https://github.com/losnah-think/mumu/tree/main/skills/mumu)를 설치해 줘.
+> 구매 요청을 검토한 뒤 승인하면 발주하고, 반려하면 사유를 알려 주고 보완 후 다시 요청하게 해 줘. 반복 경로에서 빠져나올 수 있는지 확인하고 purchase.flow와 purchase.svg를 저장해 줘.
 
-스킬은 작성과 검증 방법을 안내합니다. 파일을 렌더링하고 검사하려면 [CLI](#cli)도 설치하세요. 설치 후 새 대화에서 요청해 보세요.
+영상의 [예제 ZIP](https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-Branches-demo.zip)을 풀었다면 `demo/source` 폴더에서 다음 요청도 시도해 보세요.
 
-> `$mumu`로 구매 요청 → 구매팀 검토 → 승인 절차를 그려 줘. 승인하면 발주하고 반려하면 보완 후 다시 요청해. 반복 경로를 확인하고 .flow 원본과 SVG를 저장해 줘.
+> rules.flow와 checkout.flow를 읽고 카드 승인이 거절되는 경우의 시퀀스 다이어그램을 그려 줘. 재고를 풀고 구매자에게 안내한 뒤 종료해. 주문 생성과 출고는 생략해. 원본은 유지하고 declined.flow와 declined.svg로 저장한 뒤 showcase 검사 결과를 알려 줘.
 
 <a id="cli"></a>
 
-## CLI 설치와 사용
+## 영상 속 다이어그램을 CLI로 재현하기
 
-Git과 Rust stable을 준비하고 저장소를 복제합니다. 이후 명령은 저장소 루트에서 실행합니다.
+위에서 CLI를 설치했다면 저장소를 복제해 예제 폴더로 이동합니다. ZIP을 사용한다면 압축을 푼 `demo/source` 폴더에서 바로 다음 명령 묶음을 실행하세요.
 
 ```sh
 git clone https://github.com/losnah-think/mumu.git
-cd mumu
-cargo install --locked --path .
-
-mumu check examples/easy/first.flow
-mumu render examples/easy/first.flow -o approval.svg
-mumu drawio examples/easy/first.flow -o approval.drawio
-mumu viewer examples/easy/first.flow -o approval.html
+cd mumu/examples/commerce
 ```
 
-`-o`는 새 파일만 만듭니다. 같은 이름의 파일이 있으면 출력 이름을 바꾸세요. `mumu --help`에서 전체 명령을 확인할 수 있습니다.
+```sh
+mumu render atlas.flow -o atlas.svg
+mumu render rules.flow -o rules.svg
+mumu render checkout.flow -o checkout.svg
+mumu render orders.flow -o orders.svg
+mumu check rules.flow
+mumu audit rules.flow showcase
+mumu book atlas.flow rules.flow checkout.flow orders.flow -o system.drawio
+mumu pages system.drawio
+```
+
+- 원본 `rules.flow`의 `check` 결과는 `[]`입니다. `showcase` 검사에서는 노드 14개, 연결 13개, 오류와 경고 각각 0건을 확인할 수 있습니다.
+- `mumu pages`로 네 페이지가 있는지 확인하세요. `mumu from-drawio system.drawio 2 -o restored.flow`로 두 번째 페이지의 주문 순서도를 다시 꺼낼 수 있습니다.
+- 한 장만 내보낼 때는 `mumu drawio rules.flow -o rules.drawio`, 오프라인에서 탐색할 때는 `mumu viewer rules.flow -o rules.html`을 사용하세요.
+- `-o`는 새 파일만 만듭니다. 같은 이름의 파일이 있으면 출력 이름을 바꾸세요. 전체 명령은 `mumu --help`로 확인하세요.
 
 <a id="web"></a>
 
@@ -81,7 +170,7 @@ sh scripts/build-web.sh
 (cd web && ./node_modules/.bin/vite preview --host 127.0.0.1 --port 4310 --strictPort)
 ```
 
-[로컬 편집기 열기](http://127.0.0.1:4310/) → **승인 여부** 선택 → 노드 이름 변경 → **적용** 순서로 왼쪽 원문이 바뀌는지 확인하세요. 브라우저에서 WebAssembly로 렌더링하며 별도 모델이나 API 키는 필요하지 않습니다.
+[로컬 편집기 열기](http://127.0.0.1:4310/) → **승인 여부** 선택 → 노드 이름 변경 → **적용** 순서로 왼쪽 원문이 바뀌는지 확인하세요. 렌더링은 브라우저에서 WebAssembly로 처리합니다. 로컬 모델 연동은 [AI로 그리기](#model-api)를 참고하세요.
 
 - 작업을 이어가려면 **내보내기**에서 현재 페이지를 문법 파일로, 전체 페이지와 원본을 프로젝트(`.flowproj`)로 저장하세요. 자동 저장은 지원하지 않습니다.
 - Mermaid와 PlantUML은 일부 문법과 배치가 원본과 다를 수 있습니다. draw.io로 변환할 때도 도형과 서식이 달라질 수 있어 원본을 함께 보관하세요. [파일 교환 안내](skills/mumu/references/exchange.md)
@@ -89,7 +178,7 @@ sh scripts/build-web.sh
 
 ## 검증
 
-`mumu audit examples/easy/first.flow showcase`로 연결과 배치를 검사합니다. 자동화에서는 명령 종료 코드와 JSON의 `passed`를 함께 확인하세요. [품질 검사 기준](docs/quality.md)
+저장소 루트에서 `mumu audit examples/easy/first.flow showcase`로 연결과 배치를 검사합니다. 자동화에서는 명령 종료 코드와 JSON의 `passed`를 함께 확인하세요. [품질 검사 기준](docs/quality.md)
 
 소스를 수정했다면 아래 명령으로 Rust와 웹 코드를 검사합니다. Rust 엔진을 바꾼 경우 웹 빌드도 다시 실행하세요.
 

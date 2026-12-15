@@ -1,18 +1,46 @@
-<img align="right" width="80" src="web/public/mumu-icon.svg" alt="MUMU">
+<img align="right" width="80" src="web/public/mumu-avatar.png" alt="MUMU">
 
 # MUMU
 
-[Try the English example](https://losnah-think.github.io/mumu/?example=approval) · [Install the agent skill](#agent-skill) · [한국어](README.md)
+**[Open the checkout flowchart](https://losnah-think.github.io/mumu/?example=rules)** · [Watch the 60-second demo](https://losnah-think.github.io/mumu/demo/) · [한국어](README.md) · [Model APIs](#model-api) · [GitHub saves](#github-save) · [Codex and Claude Code](#agent-skill) · [Replay the CLI commands](#cli) · [17 diagram types](docs/language.md)
 
-Write a workflow one step per line. MUMU draws the diagram as you type. Rename a step on the canvas and the corresponding line changes in your source.
+MUMU is an open-source diagram editor and [agent skill](skills/mumu/SKILL.md). Write a workflow one step per line. Rename a step on the canvas and the corresponding line changes in the source. The browser and CLI share a Rust engine for rendering and checking paths.
 
-[![Rename Review budget on the canvas and watch line 3 update](docs/demo.gif)](https://losnah-think.github.io/mumu/?example=approval)
+[![Watch one order take four different paths based on inventory and payment status](docs/branches.gif)](https://losnah-think.github.io/mumu/demo/)
 
-The editor runs a Rust engine in your browser through WebAssembly. You can open and edit diagrams without an account, an API key, or a local installation.
+**Download** · [Full demo, 60s MP4](https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-CLI-Branches-60s.mp4) · [Decisions only, 18s MP4](https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-Flowchart-18s.mp4) · [Source files and outputs, ZIP](https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-Branches-demo.zip)
+
+## One order, four outcomes
+
+A shopper orders two units. If the store reserves both and the card is declined, what happens to those units? [Open the flowchart](https://losnah-think.github.io/mumu/?example=rules) and follow `[declined]` from **Payment?**. The store releases both units before cancelling the order.
+
+| Stock on hand | Next condition | Outcome |
+| --- | --- | --- |
+| Fewer than 2 | Backorders blocked | Tell the buyer the item is unavailable |
+| Fewer than 2 | Backorders allowed | Queue a backorder |
+| At least 2 | Payment declined | Release both units and cancel |
+| At least 2 | Payment approved | Create the order and ship it |
+
+The video animates real CLI output from a fictional store. The bracketed conditions label the arrows. MUMU checks the diagram structure. It does not evaluate those labels against live orders.
+
+| Time | Open in the editor | What to look for | Source |
+| --- | --- | --- | --- |
+| 00–14s | [Architecture](https://losnah-think.github.io/mumu/?example=atlas) | 96 nodes and 132 connections | [atlas.flow](examples/commerce/atlas.flow) |
+| 14–32s | [Checkout rules](https://losnah-think.github.io/mumu/?example=rules) | 3 decisions, 6 conditions and 4 outcomes | [rules.flow](examples/commerce/rules.flow) |
+| 32–36s | [Sequence diagram](https://losnah-think.github.io/mumu/?example=checkout) | 8 participants and 13 messages on the approved path | [checkout.flow](examples/commerce/checkout.flow) |
+| 36–40s | [Order ERD](https://losnah-think.github.io/mumu/?example=orders) | The order ID across 20 tables and 80 fields | [orders.flow](examples/commerce/orders.flow) |
+
+At 40 seconds the CLI audits the flowchart and exports all four diagrams as editable pages in `system.drawio`.
+
+### Break the checkout flow in one line
+
+1. In the [checkout example](https://losnah-think.github.io/mumu/?example=rules), change line 28 from `pay -> create when "[approved]"` to `pay -> ship when "[approved]"`.
+2. Look for **필수 절차 우회** (bypassed prerequisite) under **검토 결과** (Review). The line `require ship after create` requires an order to exist before shipping. The edited path goes straight from payment approval to shipping.
+3. Restore `create` on line 28. All three diagnostics disappear. The [CLI](#cli) checks the same rule.
 
 ## Try a purchase approval
 
-[Open the example](https://losnah-think.github.io/mumu/?example=approval) to see this text and its diagram side by side. The interface is in Korean, and diagram labels can be in English.
+[Open the example](https://losnah-think.github.io/mumu/?example=approval) without installing anything, signing in or entering an API key. The interface is in Korean, and diagram labels can be in English.
 
 ```text
 flow Purchase request:
@@ -27,39 +55,103 @@ flow Purchase request:
 
 Both branches lead to **Close request**. To see how an edit travels back to the source, select **Review budget** in the diagram, change **노드 이름** (node name) to **Check remaining budget**, and click **적용** (Apply).
 
+[![Rename Review budget on the canvas and watch line 3 update](docs/demo.gif)](https://losnah-think.github.io/mumu/?example=approval)
+
 Use **내보내기** (Export) to save the editable `.flow` source or download an SVG. Save before closing the tab. The editor does not autosave.
 
 **What happens after a rejection?** Compare [closing the request](https://losnah-think.github.io/mumu/?example=approval) with [revising and resubmitting it](https://losnah-think.github.io/mumu/?example=resubmit). In the second example, `goto request` sends the requester back to the start. MUMU flags the loop with `cycle` so you can check that it is intentional. Approval still leads to an exit.
 
+<a id="model-api"></a>
+
+## Draft a flowchart with a model
+
+In the [editor](https://losnah-think.github.io/mumu/), select **AI로 그리기** (Draw with AI) → **로컬** (Local). Your browser connects directly to an OpenAI-compatible API on this device. Basic editing and rendering work without a model or API key.
+
+| Local API | API base URL | Browser connection |
+| --- | --- | --- |
+| [Ollama](https://docs.ollama.com/faq) | `http://127.0.0.1:11434/v1` | For the hosted editor, set `OLLAMA_ORIGINS=https://losnah-think.github.io` before starting the server. |
+| [LM Studio](https://lmstudio.ai/docs/cli/serve/server-start) | `http://127.0.0.1:1234/v1` | Enable CORS on the local server. Enter its API key if authentication is enabled. |
+
+1. Load a **chat model**. Click **모델 조회** (List models) and choose its ID, or type the ID directly. Embedding models cannot generate a flowchart.
+2. Click **주문 예제** (Order example) or describe your own steps and conditions. Click **초안 생성** (Generate draft).
+3. Review the generated Flow source, conditions and exits. You can correct syntax errors in the dialog. Click **새 페이지로 추가** (Add as new page) to keep your existing pages and open the draft.
+
+If the connection fails, check your browser’s local network permission and the CORS origin shown next to the model list button. For a local build, use the actual editor origin, such as `http://127.0.0.1:4310`. Keep the model server on loopback, allow only trusted origins and enable authentication if the server cannot restrict origins. Check the server’s logging and forwarding settings.
+
+### Optional hosted models
+
+Choose **OpenAI** or **Claude** and supply your own API key and chat model ID. Listing models sends the key. Generating a draft sends the key, model ID, prompt and Flow instructions. Each action requires separate confirmation and goes directly to the provider. The editor does not attach your open document. Provider retention policies and API charges may apply.
+
+Browser extensions can [expose API keys](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety). Prefer a local model for sensitive work. If you choose a hosted API, use a separate key with usage limits. Switching providers or closing the dialog clears the key from the editor. [Inspect the request code](web/src/localApi.ts).
+
+<a id="github-save"></a>
+
+## Open and save files on GitHub
+
+1. In the [hosted editor](https://losnah-think.github.io/mumu/), click **GitHub → GitHub 로그인** (Sign in) and authorize the popup. Local builds support file downloads via **내보내기** (Export).
+2. Follow **앱 설치 · 저장소 선택** (Install app and select repositories) to [MUMU Diagram](https://github.com/apps/mumu-diagram). Choose **Only select repositories**. The app needs read and write access to contents and read access to metadata. Return to the editor and click **저장소 새로고침** (Refresh repositories).
+3. Choose a repository and a path such as `diagrams/checkout.flow`. **현재 페이지** (Current page) includes source and comments up to 256 KiB. **전체 프로젝트** (Whole project) saves all pages, original files and source lines in a `.flowproj` up to 1 MiB.
+4. Click **GitHub에 저장** (Save to GitHub). Review visibility, default branch and path before confirming the commit. Public repositories expose both content and history. For an existing file, first use **열기** (Open) at the same path. If the remote version changes after you open it, the editor blocks the overwrite.
+
+**MUMU does not autosave or store documents or model API keys on its servers.** A [stateless login function](auth/api/exchange.mjs) in Seoul exchanges a one-time authorization code and PKCE verifier for an access token and passes it back to your browser without retaining it. Documents and model keys never enter that function. The browser [transfers files directly to and from GitHub](web/src/github.ts). The token lives only in tab memory. Click **연결 해제** (Disconnect) or reload to clear the session. [Manage installation permissions on GitHub](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps).
+
 ## Agent skill
 
-The [MUMU skill](skills/mumu/SKILL.md) helps a coding agent turn a description into editable source, check branches and exits, and export the result. Install the skill with Node.js and the companion CLI with Rust stable and Cargo.
+Install the [MUMU skill](skills/mumu/SKILL.md) for your agent from your project directory using Node.js.
+
+**Codex**
 
 ```sh
 npx skills add losnah-think/mumu --skill mumu --agent codex
+```
+
+**Claude Code**
+
+```sh
+npx skills add losnah-think/mumu --skill mumu --agent claude-code
+```
+
+Both agents use the same CLI to render and validate files. With Git and Rust stable installed, run this once.
+
+```sh
 cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu
 ```
 
-In a new Codex conversation, try this request.
+Start a new session. Prefix either request with **`$mumu` in Codex** or **`/mumu` in Claude Code**.
 
-> Use `$mumu` to draw a purchase approval workflow. If a request is rejected, send the reason back to the requester and let them resubmit. Check that the loop has an exit. Save the .flow source and an SVG.
+> Draw a purchase approval workflow. If approved, create an order. If rejected, explain the reason and let the requester revise and resubmit. Check that the loop has an exit. Save purchase.flow and purchase.svg.
 
-## Check and export from the terminal
+For a follow-up to the video, unpack the [demo ZIP](https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-Branches-demo.zip) and try this in `demo/source`.
 
-Save the example above as `purchase.flow`. The CLI uses the same engine as the browser.
+> Read rules.flow and checkout.flow. Draw a sequence diagram for a declined card. Release the reserved stock and notify the shopper before ending the interaction. Omit order creation and fulfillment. Save declined.flow and declined.svg, report the showcase audit results and keep the originals unchanged.
+
+<a id="cli"></a>
+
+## Replay the demo from the terminal
+
+After installing the CLI, clone the repository and open the examples directory. If you already unpacked the ZIP, skip the clone and run the MUMU commands in `demo/source`.
 
 ```sh
-mumu check purchase.flow
-mumu audit purchase.flow showcase
-mumu render purchase.flow -o purchase.svg
-mumu drawio purchase.flow -o purchase.drawio
-mumu viewer purchase.flow -o purchase.html
+git clone https://github.com/losnah-think/mumu.git
+cd mumu/examples/commerce
 ```
 
-- `check` lists warnings. For automated checks, require both a successful exit and `"passed": true` in the audit JSON. The `showcase` profile flags errors and warnings.
+```sh
+mumu render atlas.flow -o atlas.svg
+mumu render rules.flow -o rules.svg
+mumu render checkout.flow -o checkout.svg
+mumu render orders.flow -o orders.svg
+mumu check rules.flow
+mumu audit rules.flow showcase
+mumu book atlas.flow rules.flow checkout.flow orders.flow -o system.drawio
+mumu pages system.drawio
+```
+
+- The original `rules.flow` returns `[]` from `check`. The `showcase` audit reports 14 nodes, 13 edges, zero errors and zero warnings. For automation, check the exit status and require `"passed": true` in the [audit JSON](docs/quality.md).
+- `mumu pages` lists four pages. Run `mumu from-drawio system.drawio 2 -o restored.flow` to recover the editable checkout rules from page two.
+- For a single diagram, run `mumu drawio rules.flow -o rules.drawio`. Generate an offline viewer with `mumu viewer rules.flow -o rules.html`.
 - `-o` creates a new file and refuses to overwrite an existing one.
-- MUMU supports [17 diagram types](docs/language.md). Mermaid and PlantUML support is partial. Keep the original when converting to draw.io because layouts and styles can change.
-- Editable exports and standalone HTML can include source text and metadata. Review them before sharing.
+- Mermaid and PlantUML support is partial. Keep originals when converting to draw.io because layouts and styles can change. Editable exports and standalone HTML can include source text and metadata. Review them before sharing.
 
 ## License
 

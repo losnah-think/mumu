@@ -1,0 +1,427 @@
+architecture "Commerce platform" {
+    theme dark
+
+    client web_store "Web store"
+    gateway edge_api "Edge API"
+    service cart "Cart"
+    service checkout "Checkout"
+    service inventory "Inventory"
+    service payments "Payments"
+    service orders "Orders"
+    queue order_bus "Order bus"
+    service fulfillment "Fulfillment"
+    service warehouse "Warehouse"
+    gateway carrier_api "Carrier API"
+    service tracking "Tracking"
+    external identity_cloud "Identity cloud"
+    external vendor_feed "Vendor feed"
+    storage product_photos "Product photos"
+    service cdc_reader "CDC reader"
+    service metrics "Metrics"
+    database warehouse_db "Warehouse DB"
+    external sms_relay "SMS relay"
+    external email_relay "Email relay"
+    database sessions "Sessions"
+    service identity "Identity"
+    database accounts "Accounts"
+    service sku_import "SKU import"
+    service media "Media"
+    database product_db "Product DB"
+    queue change_log "Change log"
+    service stream_job "Stream job"
+    storage data_lake "Data lake"
+    service templates "Templates"
+    service notify "Notify"
+    external push_relay "Push relay"
+    client mobile_app "Mobile app"
+    service session "Session"
+    service profile "Profile"
+    service catalog "Catalog"
+    service search "Search"
+    cache index "Index"
+    service outbox "Outbox"
+    service enrichment "Enrichment"
+    queue sales_feed "Sales feed"
+    queue notify_bus "Notify bus"
+    database receipts "Receipts"
+    gateway mobile_api "Mobile API"
+    cache item_cache "Item cache"
+    service pricing "Pricing"
+    database stock_db "Stock DB"
+    service risk_score "Risk score"
+    database order_db "Order DB"
+    queue retry_queue "Retry queue"
+    service reservations "Reservations"
+    service delivery_eta "Delivery ETA"
+    service webhooks "Webhooks"
+    service inbox "Inbox"
+    client retail_pos "Retail POS"
+    gateway store_api "Store API"
+    cache cart_cache "Cart cache"
+    service tax "Tax"
+    service stock_hold "Stock hold"
+    database payment_db "Payment DB"
+    service returns "Returns"
+    queue return_bus "Return bus"
+    service labels "Labels"
+    service pick_list "Pick list"
+    queue scan_events "Scan events"
+    service parcel_sync "Parcel sync"
+    service regions "Regions"
+    database tax_rules "Tax rules"
+    external tax_partner "Tax partner"
+    database hold_db "Hold DB"
+    service ledger "Ledger"
+    service refunds "Refunds"
+    database returns_db "Returns DB"
+    service packing "Packing"
+    service parcels "Parcels"
+    database tracking_db "Tracking DB"
+    client member_app "Member app"
+    gateway wallet_api "Wallet API"
+    service credits "Credits"
+    service discounts "Discounts"
+    service fx_rates "FX rates"
+    service settlement "Settlement"
+    gateway bank_api "Bank API"
+    service payouts "Payouts"
+    external wms "WMS"
+    service dispatch "Dispatch"
+    cache status_cache "Status cache"
+    service loyalty "Loyalty"
+    database credit_db "Credit DB"
+    database coupon_db "Coupon DB"
+    database ledger_db "Ledger DB"
+    external bank "Bank"
+    database payout_db "Payout DB"
+    queue pickup_bus "Pickup bus"
+    service pickup "Pickup"
+    external courier "Courier"
+
+    web_store -> edge_api
+    edge_api -> cart
+    cart -> checkout
+    checkout -> inventory
+    inventory -> payments
+    payments -> orders
+    orders -> order_bus as async
+    order_bus -> fulfillment as async
+    fulfillment -> warehouse
+    warehouse -> carrier_api
+    carrier_api -> tracking
+    mobile_app -> session
+    session -> identity
+    identity -> identity_cloud
+    identity -> sessions
+    identity -> accounts
+    session -> profile
+    profile -> accounts
+    mobile_app -> mobile_api
+    mobile_api -> edge_api
+    mobile_api -> session
+    mobile_api -> item_cache
+    item_cache -> profile
+    item_cache -> catalog
+    profile -> catalog
+    catalog -> sku_import
+    vendor_feed -> sku_import
+    sku_import -> media
+    media -> product_photos
+    vendor_feed -> product_photos
+    media -> product_db
+    catalog -> search
+    search -> index
+    search -> media
+    index -> product_db
+    cart -> item_cache
+    cart -> cart_cache
+    edge_api -> store_api
+    pricing -> catalog
+    pricing -> item_cache
+    checkout -> pricing
+    pricing -> stock_db
+    inventory -> stock_db
+    payments -> risk_score
+    orders -> order_db
+    order_db -> outbox
+    outbox -> change_log as async
+    change_log -> cdc_reader as async
+    outbox -> enrichment
+    enrichment -> sales_feed as async
+    order_bus -> retry_queue as async
+    retry_queue -> enrichment as async
+    enrichment -> stream_job
+    stream_job -> metrics
+    metrics -> warehouse_db
+    change_log -> stream_job as async
+    stream_job -> data_lake
+    data_lake -> warehouse_db
+    cdc_reader -> metrics
+    sales_feed -> data_lake as async
+    retry_queue -> reservations as async
+    reservations -> sales_feed as async
+    fulfillment -> reservations
+    reservations -> delivery_eta
+    delivery_eta -> webhooks
+    warehouse -> delivery_eta
+    webhooks -> notify_bus as async
+    notify_bus -> notify as async
+    notify -> sms_relay
+    notify -> templates
+    notify -> push_relay
+    notify -> email_relay
+    webhooks -> inbox
+    retail_pos -> store_api
+    store_api -> cart_cache
+    store_api -> regions
+    checkout -> tax
+    tax -> tax_partner
+    tax -> tax_rules
+    regions -> tax_rules
+    inventory -> stock_hold
+    stock_hold -> hold_db
+    payments -> payment_db
+    payment_db -> ledger
+    ledger -> settlement
+    settlement -> ledger_db
+    orders -> returns
+    returns -> return_bus as async
+    return_bus -> returns_db as async
+    returns -> refunds
+    refunds -> ledger
+    refunds -> bank_api
+    bank_api -> bank
+    returns -> payment_db
+    refunds -> returns_db
+    member_app -> wallet_api
+    wallet_api -> credits
+    credits -> discounts
+    wallet_api -> loyalty
+    loyalty -> credit_db
+    credits -> credit_db
+    wallet_api -> regions
+    discounts -> coupon_db
+    discounts -> tax_partner
+    fx_rates -> settlement
+    settlement -> bank_api
+    bank_api -> payouts
+    payouts -> payout_db
+    payouts -> returns_db
+    fulfillment -> labels
+    labels -> pick_list
+    pick_list -> packing
+    packing -> wms
+    warehouse -> pick_list
+    packing -> parcels
+    parcels -> scan_events as async
+    scan_events -> carrier_api as async
+    scan_events -> parcel_sync as async
+    tracking -> parcel_sync
+    parcel_sync -> tracking_db
+    tracking_db -> status_cache
+    parcels -> dispatch
+    dispatch -> wms
+    dispatch -> status_cache
+    status_cache -> courier
+    wms -> pickup
+    pickup -> pickup_bus as async
+    return_bus -> order_bus as async
+    pick_list -> scan_events as async
+    bank -> payout_db
+    product_db -> change_log as async
+    notify_bus -> receipts as async
+
+    position identity_cloud 229 0
+    position vendor_feed 687 0
+    position product_photos 916 0
+    position cdc_reader 1374 0
+    position metrics 1603 0
+    position warehouse_db 1832 0
+    position sms_relay 2290 0
+    position email_relay 2519 0
+    position sessions 0 154
+    position identity 229 154
+    position accounts 458 154
+    position sku_import 687 154
+    position media 916 154
+    position product_db 1145 154
+    position change_log 1374 154
+    position stream_job 1603 154
+    position data_lake 1832 154
+    position templates 2061 154
+    position notify 2290 154
+    position push_relay 2519 154
+    position mobile_app 0 308
+    position session 229 308
+    position profile 458 308
+    position catalog 687 308
+    position search 916 308
+    position index 1145 308
+    position outbox 1374 308
+    position enrichment 1603 308
+    position sales_feed 1832 308
+    position notify_bus 2290 308
+    position receipts 2519 308
+    position mobile_api 229 462
+    position item_cache 458 462
+    position pricing 687 462
+    position stock_db 916 462
+    position risk_score 1145 462
+    position order_db 1374 462
+    position retry_queue 1603 462
+    position reservations 1832 462
+    position delivery_eta 2061 462
+    position webhooks 2290 462
+    position inbox 2519 462
+    position web_store 0 616
+    position edge_api 229 616
+    position cart 458 616
+    position checkout 687 616
+    position inventory 916 616
+    position payments 1145 616
+    position orders 1374 616
+    position order_bus 1603 616
+    position fulfillment 1832 616
+    position warehouse 2061 616
+    position carrier_api 2290 616
+    position tracking 2519 616
+    position retail_pos 0 770
+    position store_api 229 770
+    position cart_cache 458 770
+    position tax 687 770
+    position stock_hold 916 770
+    position payment_db 1145 770
+    position returns 1374 770
+    position return_bus 1603 770
+    position labels 1832 770
+    position pick_list 2061 770
+    position scan_events 2290 770
+    position parcel_sync 2519 770
+    position regions 229 924
+    position tax_rules 458 924
+    position tax_partner 687 924
+    position hold_db 916 924
+    position ledger 1145 924
+    position refunds 1374 924
+    position returns_db 1603 924
+    position packing 2061 924
+    position parcels 2290 924
+    position tracking_db 2519 924
+    position member_app 0 1078
+    position wallet_api 229 1078
+    position credits 458 1078
+    position discounts 687 1078
+    position fx_rates 916 1078
+    position settlement 1145 1078
+    position bank_api 1374 1078
+    position payouts 1603 1078
+    position wms 2061 1078
+    position dispatch 2290 1078
+    position status_cache 2519 1078
+    position loyalty 229 1232
+    position credit_db 458 1232
+    position coupon_db 687 1232
+    position ledger_db 1145 1232
+    position bank 1374 1232
+    position payout_db 1603 1232
+    position pickup_bus 1832 1232
+    position pickup 2061 1232
+    position courier 2519 1232
+
+    style identity_cloud "#302550" "#B69BF9" "#F2F8FF"
+    style vendor_feed "#302550" "#B69BF9" "#F2F8FF"
+    style product_photos "#143E45" "#6ADDD3" "#F2F8FF"
+    style cdc_reader "#182D4B" "#6185C5" "#F2F8FF"
+    style metrics "#182D4B" "#6185C5" "#F2F8FF"
+    style warehouse_db "#103C49" "#49DCCB" "#F2F8FF"
+    style sms_relay "#302550" "#B69BF9" "#F2F8FF"
+    style email_relay "#302550" "#B69BF9" "#F2F8FF"
+    style sessions "#103C49" "#49DCCB" "#F2F8FF"
+    style identity "#182D4B" "#6185C5" "#F2F8FF"
+    style accounts "#103C49" "#49DCCB" "#F2F8FF"
+    style sku_import "#182D4B" "#6185C5" "#F2F8FF"
+    style media "#182D4B" "#6185C5" "#F2F8FF"
+    style product_db "#103C49" "#49DCCB" "#F2F8FF"
+    style change_log "#432D1D" "#FFAC58" "#F2F8FF"
+    style stream_job "#182D4B" "#6185C5" "#F2F8FF"
+    style data_lake "#143E45" "#6ADDD3" "#F2F8FF"
+    style templates "#182D4B" "#6185C5" "#F2F8FF"
+    style notify "#182D4B" "#6185C5" "#F2F8FF"
+    style push_relay "#302550" "#B69BF9" "#F2F8FF"
+    style mobile_app "#2E2863" "#BFAFFF" "#F2F8FF"
+    style session "#182D4B" "#6185C5" "#F2F8FF"
+    style profile "#182D4B" "#6185C5" "#F2F8FF"
+    style catalog "#182D4B" "#6185C5" "#F2F8FF"
+    style search "#182D4B" "#6185C5" "#F2F8FF"
+    style index "#2B2858" "#AA95FF" "#F2F8FF"
+    style outbox "#182D4B" "#6185C5" "#F2F8FF"
+    style enrichment "#182D4B" "#6185C5" "#F2F8FF"
+    style sales_feed "#432D1D" "#FFAC58" "#F2F8FF"
+    style notify_bus "#432D1D" "#FFAC58" "#F2F8FF"
+    style receipts "#103C49" "#49DCCB" "#F2F8FF"
+    style mobile_api "#0D4753" "#34F1DC" "#F2F8FF"
+    style item_cache "#2B2858" "#AA95FF" "#F2F8FF"
+    style pricing "#182D4B" "#6185C5" "#F2F8FF"
+    style stock_db "#103C49" "#49DCCB" "#F2F8FF"
+    style risk_score "#182D4B" "#6185C5" "#F2F8FF"
+    style order_db "#103C49" "#49DCCB" "#F2F8FF"
+    style retry_queue "#432D1D" "#FFAC58" "#F2F8FF"
+    style reservations "#182D4B" "#6185C5" "#F2F8FF"
+    style delivery_eta "#182D4B" "#6185C5" "#F2F8FF"
+    style webhooks "#182D4B" "#6185C5" "#F2F8FF"
+    style inbox "#182D4B" "#6185C5" "#F2F8FF"
+    style web_store "#1451D3" "#79BEFF" "#F2F8FF"
+    style edge_api "#1451D3" "#79BEFF" "#F2F8FF"
+    style cart "#1451D3" "#79BEFF" "#F2F8FF"
+    style checkout "#1451D3" "#79BEFF" "#F2F8FF"
+    style inventory "#1451D3" "#79BEFF" "#F2F8FF"
+    style payments "#1451D3" "#79BEFF" "#F2F8FF"
+    style orders "#1451D3" "#79BEFF" "#F2F8FF"
+    style order_bus "#432D1D" "#FFAC58" "#F2F8FF"
+    style fulfillment "#1451D3" "#79BEFF" "#F2F8FF"
+    style warehouse "#1451D3" "#79BEFF" "#F2F8FF"
+    style carrier_api "#1451D3" "#79BEFF" "#F2F8FF"
+    style tracking "#1451D3" "#79BEFF" "#F2F8FF"
+    style retail_pos "#2E2863" "#BFAFFF" "#F2F8FF"
+    style store_api "#0D4753" "#34F1DC" "#F2F8FF"
+    style cart_cache "#2B2858" "#AA95FF" "#F2F8FF"
+    style tax "#182D4B" "#6185C5" "#F2F8FF"
+    style stock_hold "#182D4B" "#6185C5" "#F2F8FF"
+    style payment_db "#103C49" "#49DCCB" "#F2F8FF"
+    style returns "#182D4B" "#6185C5" "#F2F8FF"
+    style return_bus "#432D1D" "#FFAC58" "#F2F8FF"
+    style labels "#182D4B" "#6185C5" "#F2F8FF"
+    style pick_list "#182D4B" "#6185C5" "#F2F8FF"
+    style scan_events "#432D1D" "#FFAC58" "#F2F8FF"
+    style parcel_sync "#182D4B" "#6185C5" "#F2F8FF"
+    style regions "#182D4B" "#6185C5" "#F2F8FF"
+    style tax_rules "#103C49" "#49DCCB" "#F2F8FF"
+    style tax_partner "#302550" "#B69BF9" "#F2F8FF"
+    style hold_db "#103C49" "#49DCCB" "#F2F8FF"
+    style ledger "#182D4B" "#6185C5" "#F2F8FF"
+    style refunds "#182D4B" "#6185C5" "#F2F8FF"
+    style returns_db "#103C49" "#49DCCB" "#F2F8FF"
+    style packing "#182D4B" "#6185C5" "#F2F8FF"
+    style parcels "#182D4B" "#6185C5" "#F2F8FF"
+    style tracking_db "#103C49" "#49DCCB" "#F2F8FF"
+    style member_app "#2E2863" "#BFAFFF" "#F2F8FF"
+    style wallet_api "#0D4753" "#34F1DC" "#F2F8FF"
+    style credits "#182D4B" "#6185C5" "#F2F8FF"
+    style discounts "#182D4B" "#6185C5" "#F2F8FF"
+    style fx_rates "#182D4B" "#6185C5" "#F2F8FF"
+    style settlement "#182D4B" "#6185C5" "#F2F8FF"
+    style bank_api "#0D4753" "#34F1DC" "#F2F8FF"
+    style payouts "#182D4B" "#6185C5" "#F2F8FF"
+    style wms "#302550" "#B69BF9" "#F2F8FF"
+    style dispatch "#182D4B" "#6185C5" "#F2F8FF"
+    style status_cache "#2B2858" "#AA95FF" "#F2F8FF"
+    style loyalty "#182D4B" "#6185C5" "#F2F8FF"
+    style credit_db "#103C49" "#49DCCB" "#F2F8FF"
+    style coupon_db "#103C49" "#49DCCB" "#F2F8FF"
+    style ledger_db "#103C49" "#49DCCB" "#F2F8FF"
+    style bank "#302550" "#B69BF9" "#F2F8FF"
+    style payout_db "#103C49" "#49DCCB" "#F2F8FF"
+    style pickup_bus "#432D1D" "#FFAC58" "#F2F8FF"
+    style pickup "#182D4B" "#6185C5" "#F2F8FF"
+    style courier "#302550" "#B69BF9" "#F2F8FF"
+}

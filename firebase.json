@@ -1,0 +1,7 @@
+{
+  "functions": [{
+    "source": "auth",
+    "codebase": "mumu",
+    "ignore": ["node_modules", ".git", ".env*", ".secret*", "*.log", "*.test.mjs"]
+  }]
+}

@@ -1,0 +1,11 @@
+.github-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;overflow:auto;margin:-5px;padding:5px}
+.github-panel .gh-info,.gh-target,.gh-public{padding:12px;background:var(--selected);color:var(--dx-brand);border-radius:var(--dx-radius-md)}
+.github-panel .gh-info{display:flex;gap:10px;align-items:center}
+.github-panel .gh-info img{border-radius:var(--dx-radius-md);flex:none}
+.gh-public{color:var(--dx-warning);background:#fff5e2}
+.github-panel label{font:var(--dx-label);display:grid;gap:6px}
+dialog.tools .github-panel select{max-width:100%;width:100%}
+.github-panel a,.github-panel [role=status] span{display:inline-flex;align-items:center;gap:5px;color:var(--dx-primary)}
+.github-panel strong{overflow-wrap:anywhere}
+.github-panel .row,.github-panel .gh-formats{display:flex;gap:6px;flex-wrap:wrap}
+.github-panel .gh-formats button[aria-pressed=true]{background:var(--selected)}

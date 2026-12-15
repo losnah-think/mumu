@@ -551,3 +551,15 @@ button[aria-busy=true] { cursor: wait }
   .language select { appearance: auto; padding-right: 4px }
   .language svg { display: none }
 }
+
+.tabs .ai-start { color: var(--dx-primary); background: var(--selected); padding-inline: 10px; min-height: 32px; font-size: 13px; gap: 6px }
+.tabs .ai-start:hover:enabled { background: var(--dx-primary); color: var(--dx-paper) }
+.github-start span { max-width: 120px; overflow: hidden; text-overflow: ellipsis }
+@media (max-width: 1150px) {
+  .tabs .ai-start { padding-inline: 7px; gap: 4px }
+  .tabs { gap: 10px }
+}
+@media (max-width: 365px) {
+  .github-start { display: none }
+  header { padding-inline: 8px }
+}

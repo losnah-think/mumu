@@ -8,6 +8,7 @@ on:
       - 'src/**'
       - 'examples/**'
       - 'web/**'
+      - 'auth/**'
       - 'scripts/build-web.sh'
   workflow_dispatch:
 
@@ -42,6 +43,10 @@ jobs:
           npm --prefix web test
           sh scripts/build-web.sh
           test -s web/dist/wasm/flow_bg.wasm
+      - name: Include the verified CLI film from the public release
+        run: |
+          curl -fsSL --retry 3 "https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-CLI-Branches-60s.mp4" -o web/dist/demo/mumu.mp4
+          echo "77469cfafe7894319ea682a12f66d62587c3c84bd5c73e852e0f0001bc946ca5  web/dist/demo/mumu.mp4" | sha256sum -c -
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist

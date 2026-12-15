@@ -67,8 +67,28 @@ Use **내보내기** (Export) to save the editable `.flow` source or download an
 
 In the [editor](https://losnah-think.github.io/mumu/), select **AI로 그리기** (Draw with AI) → **로컬** (Local). Your browser connects directly to an OpenAI-compatible API on this device. Basic editing and rendering work without a model or API key.
 
+**[Open the locally generated order example](https://losnah-think.github.io/mumu/?example=local-order)** · [Flow source](examples/commerce/local-order.flow)
+
+We ran the built-in Korean order prompt with `qwen2.5:3b`. Follow the two decisions to three outcomes. Low stock triggers a notice. After stock is reserved, an approved payment leads to shipment, while a failed payment releases the stock and cancels the order. Results can vary by model.
+
+<details>
+<summary>See the draft after adding it as a new page</summary>
+
+[![Korean Flow source beside the rendered stock and payment decisions, with zero warnings.](docs/local-order.png)](https://losnah-think.github.io/mumu/?example=local-order)
+
+</details>
+
+**Run a dedicated local model.** Install [Ollama](https://ollama.com/download), clone the repository and run the [launcher](scripts/mumu-local.command) from the repository root.
+
+```sh
+bash scripts/mumu-local.command
+```
+
+The first run downloads `qwen2.5:3b` (about 1.9 GB) into `~/.ollama/mumu-models`. It listens only on `http://127.0.0.1:11435/v1` and disables Ollama cloud features. Once you see **MUMU ready**, keep the terminal open. Choose **AI로 그리기 → 로컬 → MUMU → 모델 조회 → 주문 예제 → 초안 생성**. Allow local network access for this site if the browser prompts you. Press Ctrl+C in the terminal to stop the dedicated instance. Your existing Ollama instance and models are unchanged.
+
 | Local API | API base URL | Browser connection |
 | --- | --- | --- |
+| MUMU launcher | `http://127.0.0.1:11435/v1` | The [script](scripts/mumu-local.command) allows the hosted editor’s origin. |
 | [Ollama](https://docs.ollama.com/faq) | `http://127.0.0.1:11434/v1` | For the hosted editor, set `OLLAMA_ORIGINS=https://losnah-think.github.io` before starting the server. |
 | [LM Studio](https://lmstudio.ai/docs/cli/serve/server-start) | `http://127.0.0.1:1234/v1` | Enable CORS on the local server. Enter its API key if authentication is enabled. |
 

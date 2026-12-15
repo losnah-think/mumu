@@ -55,6 +55,27 @@ flow Purchase request:
         Explain rejection
         end Rejected`
 
+const koreanLocalInstructions = `다음 문장을 MUMU 흐름도 한 개로 변환한다. 한국어 요청의 제목과 단계는 한국어로 쓰고 영어 요청은 영어로 쓴다.
+반드시 첫 줄은 "flow 제목:" 형식이다. 설명과 코드 펜스 없이 문법만 출력한다.
+start와 end 뒤에는 반드시 단계명을 쓴다. end 뒤에 같은 깊이의 단계를 추가하지 않는다.
+조건은 if 질문? | 예: 와 else 아니오: 형식이다. 질문에 해당되는 작업을 공백 4칸씩 더 들여쓴다.
+입력 예시:
+도서 대출 신청을 받는다. 회원이면 대출 가능 여부를 확인한다. 가능하면 대출하고 불가능하면 반납일을 안내하고 대기한다. 비회원이면 가입 안내 후 종료한다.
+출력 예시:
+flow 도서 대출:
+    start 대출 신청
+    if 회원인가? | 예:
+        대출 가능 여부 확인
+        if 대출 가능한가? | 예:
+            대출 처리
+            end 대출 완료
+        else 아니오:
+            반납일 안내
+            end 대출 대기
+    else 아니오:
+        가입 안내
+        end 신청 종료`
+
 async function request(api: Connection, signal: AbortSignal, generation?: { model: string; prompt: string }) {
   const { provider } = api
   if (!Object.hasOwn(providers, provider)) throw new Problem('지원하지 않는 API입니다.')
@@ -85,7 +106,8 @@ async function request(api: Connection, signal: AbortSignal, generation?: { mode
       model: generation.model, max_tokens: 4096, system: instructions, messages: [user],
     } : {
       model: generation.model, stream: false, store: remote ? false : undefined,
-      messages: [{ role: 'system', content: instructions }, user],
+      temperature: remote ? undefined : 0,
+      messages: [{ role: 'system', content: !remote && /[가-힣]/.test(generation.prompt) ? koreanLocalInstructions : instructions }, user],
     })
   }
   const timeout = AbortSignal.timeout(generation ? 180_000 : 15_000)

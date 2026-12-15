@@ -5,10 +5,11 @@ import { generateFlow, listModels, newConnection, providers, type Provider } fro
 import './localAI.css'
 
 const presets = [
+  { name: 'MUMU', base: 'http://127.0.0.1:11435/v1' },
   { name: 'Ollama', base: providers.local.base },
   { name: 'LM Studio', base: 'http://127.0.0.1:1234/v1' },
 ]
-const sample = '상품 2개를 주문한다. 재고가 부족하면 구매자에게 알리고 종료한다. 재고가 충분하면 2개를 확보하고 결제한다. 승인되면 주문을 생성하고 발송한다. 거절되면 재고를 풀고 취소한다.'
+const sample = '구매 신청이 들어오면 재고를 확인한다. 수량이 충분하면 재고를 확보하고 카드 결제를 진행한다. 승인되면 주문을 생성하고 출고한다. 결제 실패 시 확보한 재고를 돌려놓고 주문을 취소한다. 재고가 부족한 경우 품절을 안내하고 종료한다.'
 
 type Draft = { name: string; warnings: string[] }
 type Props = { onAdd: (flow: string, name: string) => Promise<void> }

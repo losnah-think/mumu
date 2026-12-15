@@ -52,6 +52,9 @@ test('generation sends only the requested prompt, model and built-in instruction
   const body = JSON.parse(init.body)
   assert.deepEqual(body.messages.map(m => m.role), ['system', 'user'])
   assert.equal(body.messages[1].content, '주문해 줘')
+  assert.match(body.messages[0].content, /\n    if .*\n        .*\n        if .*\n/)
+  assert.match(body.messages[0].content, /else 아니오:/)
+  assert.equal(body.temperature, 0)
   assert.equal(body.stream, false)
   assert.equal(body.model, 'model')
 })
@@ -118,6 +121,7 @@ for (const [provider, base] of [['openai', 'https://api.openai.com/v1'], ['anthr
     const [list, generate] = fetch.mock.calls.map(call => call.arguments)
     assert.equal(list[0], base + '/models')
     assert.equal(list[1].body, undefined)
+    assert.equal(JSON.parse(generate[1].body).temperature, undefined)
     assert.equal(generate[0], base + (provider === 'openai' ? '/chat/completions' : '/messages'))
     for (const [i, [url, init]] of [list, generate].entries()) {
       assert.ok(confirmations[i].includes(url))

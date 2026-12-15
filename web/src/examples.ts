@@ -2,6 +2,7 @@ import { formatOf } from './flow'
 import approval from '../../examples/easy/approval.flow?raw'
 import resubmit from '../../examples/easy/resubmit.flow?raw'
 import rules from '../../examples/commerce/rules.flow?raw'
+import localOrder from '../../examples/commerce/local-order.flow?raw'
 import atlas from '../../examples/commerce/atlas.flow?raw'
 import checkout from '../../examples/commerce/checkout.flow?raw'
 import orders from '../../examples/commerce/orders.flow?raw'
@@ -43,6 +44,7 @@ export const starters = [
   { name: 'English · Purchase request', flow: approval },
   { name: 'English · Revise and resubmit', flow: resubmit },
   { name: '커머스 · 재고와 결제 분기', flow: rules },
+  { name: '커머스 · 로컬 AI 주문 예제', flow: localOrder },
   { name: '커머스 · 주문 시스템 전체 구조', flow: atlas },
   { name: '커머스 · 결제 승인부터 출고까지', flow: checkout },
   { name: '커머스 · 주문 데이터 모델', flow: orders },
@@ -84,6 +86,7 @@ export function initialFlow() {
     case 'approval': return approval
     case 'resubmit': return resubmit
     case 'rules': return rules
+    case 'local-order': return localOrder
     case 'atlas': return atlas
     case 'checkout': return checkout
     case 'orders': return orders

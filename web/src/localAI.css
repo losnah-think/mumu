@@ -25,7 +25,8 @@
 .local-ai input, .local-ai textarea { display: block; margin: 4px 0 0; font: 14px/1.5 var(--dx-font) }
 .local-ai textarea { resize: vertical; min-height: 96px; max-height: 46dvh }
 .local-ai .local-source { font: 14px/1.6 ui-monospace, monospace; tab-size: 4 }
-.local-ai .link { padding-inline: 8px }
+.local-ai .link { padding-inline: 6px }
+.local-ai .row:has([for="local-base"]) { flex-wrap: wrap; row-gap: 2px }
 .local-ai .link[aria-pressed=true] { background: var(--selected) }
 .local-fields { display: grid; grid-template-columns: 1.2fr 1fr; gap: var(--dx-space-3) }
 .local-model-row small { overflow-wrap: anywhere }

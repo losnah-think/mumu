@@ -65,8 +65,28 @@ flow 구매 승인:
 
 [편집기](https://losnah-think.github.io/mumu/)에서 **AI로 그리기 → 로컬**을 선택하세요. 브라우저가 이 기기의 OpenAI 호환 API에 직접 연결합니다. 기본 편집과 렌더링에는 모델이나 API 키가 필요하지 않습니다.
 
+**[로컬 모델이 생성한 주문 예제 열기](https://losnah-think.github.io/mumu/?example=local-order)** · [Flow 원문](examples/commerce/local-order.flow)
+
+`qwen2.5:3b`에 한국어 **주문 예제**를 입력해 얻은 결과입니다. 재고가 부족하면 품절을 안내합니다. 재고를 확보한 뒤 결제가 승인되면 출고하고, 실패하면 재고를 반환하고 주문을 취소합니다. 두 조건과 세 종료 경로를 따라가 보세요. 모델에 따라 생성 결과가 달라질 수 있습니다.
+
+<details>
+<summary>생성된 초안을 새 페이지에 추가한 화면 보기</summary>
+
+[![한국어 원문 옆에 재고와 카드 승인 조건이 있는 흐름도가 열리고 검토 항목이 0개로 표시됩니다.](docs/local-order.png)](https://losnah-think.github.io/mumu/?example=local-order)
+
+</details>
+
+**MUMU 전용 로컬 모델로 시작하려면** [Ollama](https://ollama.com/download)를 설치한 후 복제한 저장소 루트에서 아래 스크립트를 실행하세요.
+
+```sh
+bash scripts/mumu-local.command
+```
+
+처음에만 `qwen2.5:3b` 대화 모델(약 1.9 GB)을 `~/.ollama/mumu-models`에 받습니다. **MUMU ready**가 보이면 터미널을 열어 둔 채 **AI로 그리기 → 로컬 → MUMU → 모델 조회 → 주문 예제 → 초안 생성**을 누르세요. 브라우저가 로컬 네트워크 접근을 물으면 이 사이트에서 허용하세요. 전용 서버는 `127.0.0.1:11435`에서만 수신하고 Ollama의 클라우드 기능을 끕니다. Ctrl+C로 종료합니다. 기존 Ollama 설정과 모델은 그대로 유지됩니다.
+
 | 실행 중인 API | 편집기의 API 주소 | 연결 설정 |
 | --- | --- | --- |
+| MUMU 전용 실행 파일 | `http://127.0.0.1:11435/v1` | [시작 스크립트](scripts/mumu-local.command)에서 공식 사이트 출처를 허용합니다. |
 | [Ollama](https://docs.ollama.com/faq) | `http://127.0.0.1:11434/v1` | 공식 편집기를 쓸 때는 서버를 시작하기 전에 `OLLAMA_ORIGINS=https://losnah-think.github.io`를 설정하세요. |
 | [LM Studio](https://lmstudio.ai/docs/cli/serve/server-start) | `http://127.0.0.1:1234/v1` | 로컬 서버에서 CORS를 켜고 인증을 사용하는 경우 API 키를 입력하세요. |
 

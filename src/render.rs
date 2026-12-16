@@ -301,7 +301,12 @@ pub(crate) fn guard(text: &str) -> String {
     }
 }
 
-fn layout(d: &Diagram, links: &[(usize, usize, &str)], boxes: &mut [Bounds], right: bool) {
+fn layout(
+    d: &Diagram,
+    links: &[(usize, usize, &str)],
+    boxes: &mut [Bounds],
+    right: bool,
+) -> Option<returns::Plan> {
     let activity = activity::enabled(d);
     let mut children = vec![vec![]; boxes.len()];
     let mut parents = vec![vec![]; boxes.len()];
@@ -333,10 +338,12 @@ fn layout(d: &Diagram, links: &[(usize, usize, &str)], boxes: &mut [Bounds], rig
         parents[b].push(a);
     }
     if activity && let Some(plan) = returns::Plan::new(d, links) {
-        return plan.place(d, links, boxes, &spacing);
+        plan.place(d, links, boxes, &spacing);
+        return Some(plan);
     }
     if activity {
-        return activity::arrange(d, links, boxes, &spacing);
+        activity::arrange(d, links, boxes, &spacing);
+        return None;
     }
     let tree = matches!(d.kind, Kind::Mindmap | Kind::Tree);
     let mut rows = if d.kind == Kind::Sequence {
@@ -394,6 +401,7 @@ fn layout(d: &Diagram, links: &[(usize, usize, &str)], boxes: &mut [Bounds], rig
     for b in boxes {
         *b = b.oriented(right);
     }
+    None
 }
 
 #[derive(Default)]
@@ -559,14 +567,9 @@ impl Canvas {
         }
     }
 
-    fn flow(
-        &mut self,
-        d: &Diagram,
-        links: &[(usize, usize, &str)],
-        boxes: &[Bounds],
-        right: bool,
-        native: bool,
-    ) {
+    fn flow(&mut self, d: &Diagram, scene: &Scene, right: bool, native: bool) {
+        let links = scene.links.as_slice();
+        let boxes = &scene.actual;
         self.reverse = matches!(d.direction.as_str(), "up" | "left");
         let mut boxes: Vec<_> = boxes
             .iter()
@@ -596,7 +599,7 @@ impl Canvas {
         let activity = native && activity::enabled(d);
         self.activity = activity;
         let wires = if activity {
-            returns::wires(d, links, &boxes)
+            returns::wires(d, scene, &boxes)
         } else {
             vec![]
         };
@@ -968,7 +971,7 @@ pub(crate) fn activity_routes(d: &Diagram) -> (Vec<Vec<(i32, i32)>>, bool) {
         return (vec![], false);
     }
     let scene = Scene::new(d);
-    let dense = returns::Plan::new(d, &scene.links).is_some();
+    let dense = scene.returns.is_some();
     if d.nodes.iter().any(|n| n.pos.is_some()) && !dense {
         return (vec![], false);
     }
@@ -976,7 +979,7 @@ pub(crate) fn activity_routes(d: &Diagram) -> (Vec<Vec<(i32, i32)>>, bool) {
         routes: Some(vec![vec![]; d.edges.len()]),
         ..Canvas::default()
     };
-    canvas.flow(d, &scene.links, &scene.actual, false, true);
+    canvas.flow(d, &scene, false, true);
     (canvas.routes.unwrap(), dense)
 }
 
@@ -1014,7 +1017,7 @@ pub(crate) fn block_grid(
     scene.automatic.clone_from(&scene.actual);
     for group in [true, false] {
         if !group {
-            canvas.flow(d, &scene.links, &scene.actual, false, false);
+            canvas.flow(d, &scene, false, false);
         }
         for (i, n) in d.nodes.iter().enumerate() {
             if group != (uml::mark(n) == Some("grid-group")) {
@@ -1088,7 +1091,7 @@ fn draw(d: &Diagram, title: Option<&str>, notes: &[&str], native: bool) -> Strin
                 .unwrap();
             }
         }
-        _ => canvas.flow(d, links, boxes, scene.right, native),
+        _ => canvas.flow(d, &scene, scene.right, native),
     }
     for i in 0..d.nodes.len() {
         if d.nodes[i].properties.contains_key("uml.hidden")

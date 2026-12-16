@@ -7,6 +7,7 @@ pub(super) struct Scene<'a> {
     pub actual: Vec<Bounds>,
     pub panels: Vec<Panel>,
     pub right: bool,
+    pub returns: Option<returns::Plan>,
 }
 
 pub(super) struct Caption {
@@ -188,9 +189,10 @@ impl<'a> Scene<'a> {
                 automatic,
                 panels,
                 right,
+                returns: None,
             };
         }
-        layout(d, &links, &mut automatic, right);
+        let returns = layout(d, &links, &mut automatic, right);
         if matches!(d.direction.as_str(), "left" | "up") {
             let end = automatic
                 .iter()
@@ -237,6 +239,7 @@ impl<'a> Scene<'a> {
             actual,
             panels,
             right,
+            returns,
         }
     }
 

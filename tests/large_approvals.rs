@@ -234,7 +234,17 @@ fn long_approval_chains_reach_actual_destinations_with_marked_intersections() {
         ],
     ];
     for n in [12usize, 16, 24, 100] {
-        let cases = ["A", "B", "C", "author", "direct", "shared", "prev", "cross"];
+        let cases = [
+            "A",
+            "B",
+            "C",
+            "author",
+            "direct",
+            "shared",
+            "prev",
+            "mixed_prev",
+            "cross",
+        ];
         for (case, mode) in cases.into_iter().enumerate() {
             if n > mixed[0].len() && case < mixed.len() {
                 continue;
@@ -245,6 +255,12 @@ fn long_approval_chains_reach_actual_destinations_with_marked_intersections() {
             for i in 1..=n {
                 source += &format!("decision q{i} \"{i}차 결재\"\n");
                 edges += &format!("q{i} -> q{} when \"승인\"\n", i + 1);
+                // A direct return between two corrected ones used to break
+                // alternation and create an avoidable crossing.
+                if mode == "mixed_prev" && i == 9 {
+                    edges += &format!("q{i} -> q8 when \"반려\"\n");
+                    continue;
+                }
                 let dest = match mode {
                     "direct" => "q0".into(),
                     "shared" => "fix".into(),
@@ -254,7 +270,7 @@ fn long_approval_chains_reach_actual_destinations_with_marked_intersections() {
                 if !matches!(mode, "shared" | "direct") {
                     let target = match mode {
                         "author" => 0,
-                        "prev" => i - 1,
+                        "prev" | "mixed_prev" => i - 1,
                         "cross" => i.saturating_sub(n / 2),
                         _ => mixed[case][i - 1],
                     };
@@ -271,7 +287,13 @@ fn long_approval_chains_reach_actual_destinations_with_marked_intersections() {
             let crossings = chart.matches("data-flow-bridge=").count();
             match mode {
                 "cross" => assert!(crossings <= n / 2, "{n} stages: {crossings} crossings"),
-                "author" | "direct" | "shared" | "prev" => assert_eq!(crossings, 0, "{n} {mode}"),
+                "author" | "direct" | "shared" | "prev" | "mixed_prev" => {
+                    assert_eq!(crossings, 0, "{n} {mode}")
+                }
+                // The span-only layout needed 22, 10 and 22 crossings.
+                "A" | "B" | "C" if n == 24 => {
+                    assert!(crossings <= [16, 7, 17][case], "{mode}: {crossings}")
+                }
                 _ => {}
             }
         }

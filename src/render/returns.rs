@@ -19,6 +19,24 @@ struct Row {
     sign: i32,
 }
 
+impl Row {
+    fn fixed(&self, exit: Exit) -> i32 {
+        match exit {
+            Exit::Left | Exit::Down => -1,
+            Exit::Right
+                if !self.sides[1].is_empty()
+                    || self.jumps.iter().any(|&(_, e)| e != Exit::Right) =>
+            {
+                1
+            }
+            Exit::Right => 0,
+        }
+    }
+    fn tap(&self, rank: &[i32], from: usize) -> i32 {
+        rank[self.main] + if from == self.main { 1 } else { 2 }
+    }
+}
+
 pub(super) struct Plan {
     rows: Vec<Row>,
     lanes: Vec<i32>,
@@ -206,6 +224,7 @@ struct Band {
 struct Bundle {
     // A virtual coordinate orders entries to a diamond before its exit,
     // then the corrections on that row. No pixel or text-width guesses.
+    target: i32,
     taps: Vec<i32>,
     members: Vec<(usize, usize, Exit)>,
     fixed: i32,
@@ -220,6 +239,31 @@ impl Bundle {
     fn end(&self) -> i32 {
         self.taps[self.taps.len() - 1]
     }
+
+    // Only the outer rail's horizontal legs cut across the inner rail.
+    fn cuts(&self, inner: &Self) -> usize {
+        self.taps
+            .iter()
+            .filter(|&&t| inner.start() < t && t < inner.end())
+            .count()
+    }
+
+    // Moving the bundle past another rail exchanges the two directed
+    // costs. Scan every possible depth in one pass, from inside to out.
+    fn best_slot(&self, rails: &[&Self]) -> (usize, usize) {
+        if self.members.is_empty() {
+            return (0, 0);
+        }
+        let mut cost: usize = rails.iter().map(|r| r.cuts(self)).sum();
+        let mut best = (cost, 0);
+        for (i, r) in rails.iter().enumerate() {
+            cost = cost - r.cuts(self) + self.cuts(r);
+            if cost < best.0 {
+                best = (cost, i + 1);
+            }
+        }
+        best
+    }
 }
 
 fn allocate(rows: &mut [Row], links: &[Link], d: &Diagram) -> (Vec<i32>, Option<Band>) {
@@ -232,21 +276,15 @@ fn allocate(rows: &mut [Row], links: &[Link], d: &Diagram) -> (Vec<i32>, Option<
     }
     let mut groups = BTreeMap::<(usize, i32), Bundle>::new();
     for (r, row) in rows.iter().enumerate() {
-        let split = !row.sides[1].is_empty() || row.jumps.iter().any(|&(_, e)| e != Exit::Right);
         for &(edge, exit) in &row.jumps {
             let (from, to, _) = links[edge];
-            let fixed = match exit {
-                Exit::Left | Exit::Down => -1,
-                Exit::Right if split => 1,
-                Exit::Right => 0,
-            };
+            let fixed = row.fixed(exit);
             let bundle = groups.entry((to, fixed)).or_default();
             if bundle.taps.is_empty() {
+                bundle.target = rank[to];
                 bundle.taps.push(rank[to]);
             }
-            bundle
-                .taps
-                .push(rank[row.main] + if from == row.main { 1 } else { 2 });
+            bundle.taps.push(row.tap(&rank, from));
             bundle.fixed = fixed;
             bundle.members.push((r, edge, exit));
         }
@@ -269,13 +307,18 @@ fn allocate(rows: &mut [Row], links: &[Link], d: &Diagram) -> (Vec<i32>, Option<
         b.taps.sort_unstable();
     }
     let mut best = groups.clone();
-    let initial = assign(&mut best);
+    let original = assign(&mut best);
+    let score = if original > 0 {
+        improve(&mut best, original, rows, links, &rank)
+    } else {
+        0
+    };
     let mut band = None;
     // When many independent returns alternate, keeping every path on one
     // side forces a quadratic number of crossings. Try changing sides in
     // the busiest gap, in reverse destination order. Accept the alternative
     // only if its actual intersection cost (including the spine) is lower.
-    if initial >= 6 && d.nodes.iter().all(|n| n.pos.is_none()) {
+    if original >= 6 && score > 1 && d.nodes.iter().all(|n| n.pos.is_none()) {
         let can_split = |b: &Bundle, cut: i32| {
             b.fixed == 0
                 && b.taps.len() == 2
@@ -311,11 +354,11 @@ fn allocate(rows: &mut [Row], links: &[Link], d: &Diagram) -> (Vec<i32>, Option<
                 b.fixed = 1;
             }
             let count = split.len();
-            if count > 0 && count < initial {
+            if count > 0 && count < score {
                 // The destination half is the only forced left segment
                 // of an otherwise rightward, single-return branch.
                 groups.extend(split);
-                if assign(&mut groups) + count < initial {
+                if assign(&mut groups) + count < score {
                     let mut tracks = BTreeMap::new();
                     groups.retain(|b| {
                         if b.fixed == -1 && b.members.len() == 1 && b.members[0].2 == Exit::Right {
@@ -353,11 +396,7 @@ fn assign(groups: &mut [Bundle]) -> usize {
             if b.start() > inner.end() || b.end() < inner.start() {
                 continue;
             }
-            let cut = b
-                .taps
-                .iter()
-                .filter(|&&t| inner.start() < t && t < inner.end())
-                .count() as i32;
+            let cut = b.cuts(inner) as i32;
             let weight = 1024 * cut + 1;
             costs[i].push((j, weight));
             costs[j].push((i, weight));
@@ -395,19 +434,190 @@ fn assign(groups: &mut [Bundle]) -> usize {
     let mut crossings = 0;
     for (i, adjacent) in costs.iter().enumerate() {
         let sign = groups[i].sign;
-        groups[i].lane = 1 + adjacent
-            .iter()
-            .filter(|&&(j, _)| j < i && groups[j].sign == sign)
-            .map(|&(j, _)| groups[j].lane)
-            .max()
-            .unwrap_or(0);
         crossings += adjacent
             .iter()
             .filter(|&&(j, _)| j < i && groups[j].sign == sign)
             .map(|&(_, cost)| (cost / 1024) as usize)
             .sum::<usize>();
     }
+    number_lanes(groups, false);
     crossings
+}
+
+struct Destination {
+    target: i32,
+    last: i32,
+    options: Vec<[Bundle; 2]>,
+}
+
+impl Destination {
+    fn reinsert<'a>(&'a self, sides: &mut [Vec<&'a Bundle>; 2]) {
+        for list in sides.iter_mut() {
+            list.retain(|b| b.target != self.target);
+        }
+        let mut price = usize::MAX;
+        let mut choice = (&self.options[0], [0, 0]);
+        for pair in &self.options {
+            let left = pair[0].best_slot(&sides[0]);
+            let right = pair[1].best_slot(&sides[1]);
+            if left.0 + right.0 < price {
+                price = left.0 + right.0;
+                choice = (pair, [left.1, right.1]);
+                if price == 0 {
+                    break;
+                }
+            }
+        }
+        let (pair, positions) = choice;
+        for i in 0..2 {
+            if !pair[i].members.is_empty() {
+                sides[i].insert(positions[i], &pair[i]);
+            }
+        }
+    }
+}
+
+// A destination may have one shared tail on each side. Enumerate every
+// partition of up to five movable returns. Above that, split in row
+// order at bounded quantiles to avoid exponential work in the editor.
+fn destinations(rows: &[Row], links: &[Link], rank: &[i32]) -> Vec<Destination> {
+    let mut entries = BTreeMap::<i32, Vec<_>>::new();
+    for (r, row) in rows.iter().enumerate() {
+        for &(edge, exit) in &row.jumps {
+            let (from, to, _) = links[edge];
+            entries.entry(rank[to]).or_default().push((
+                row.tap(rank, from),
+                row.fixed(exit),
+                (r, edge, exit),
+            ));
+        }
+    }
+    entries
+        .into_iter()
+        .map(|(target, branches)| {
+            let n = branches.iter().filter(|b| b.1 == 0).count();
+            let splits = if n <= 5 { 1 << n } else { 2 * n.min(16) };
+            let mut options = Vec::with_capacity(splits);
+            for split in 0..splits {
+                let mut pair = [-1, 1].map(|sign| Bundle {
+                    target,
+                    sign,
+                    taps: vec![target],
+                    ..Bundle::default()
+                });
+                let mut i = 0;
+                for &(tap, fixed, member) in &branches {
+                    let right = if fixed != 0 {
+                        fixed > 0
+                    } else {
+                        let pick = if n <= 5 {
+                            split & (1 << i) != 0
+                        } else {
+                            (i < (split / 2) * n / (splits / 2)) ^ (split % 2 != 0)
+                        };
+                        i += 1;
+                        pick
+                    };
+                    let rail = &mut pair[usize::from(right)];
+                    rail.members.push(member);
+                    rail.taps.push(tap);
+                }
+                for rail in &mut pair {
+                    rail.taps.sort_unstable();
+                }
+                options.push(pair);
+            }
+            Destination {
+                target,
+                last: branches.last().unwrap().0,
+                options,
+            }
+        })
+        .collect()
+}
+
+fn improve(
+    groups: &mut Vec<Bundle>,
+    initial: usize,
+    rows: &[Row],
+    links: &[Link],
+    rank: &[i32],
+) -> usize {
+    let mut entries = destinations(rows, links, rank);
+    let mut score = initial;
+    let mut best = None;
+    // Seed the search with the old arrangement, then sweep by origin,
+    // destination, and span in both directions. Retain only strict gains.
+    for pass in 0..7 {
+        let mut sides: [Vec<&Bundle>; 2] = Default::default();
+        match pass {
+            0 => {
+                for b in groups.iter() {
+                    sides[usize::from(b.sign > 0)].push(b);
+                }
+            }
+            1 => entries.sort_by_key(|d| d.last),
+            2 => entries.sort_by_key(|d| d.target),
+            3 => entries.sort_by_key(|d| -(d.last - d.target).abs()),
+            4 => entries.sort_by_key(|d| -d.target),
+            5 => entries.sort_by_key(|d| -d.last),
+            _ => entries.sort_by_key(|d| (d.last - d.target).abs()),
+        }
+        let mut previous = usize::MAX;
+        for _ in 0..8 {
+            for d in &entries {
+                d.reinsert(&mut sides);
+            }
+            let mut total = 0;
+            for list in &sides {
+                for (i, outer) in list.iter().enumerate() {
+                    total += list[..i]
+                        .iter()
+                        .map(|inner| outer.cuts(inner))
+                        .sum::<usize>();
+                }
+            }
+            if total < score {
+                score = total;
+                best = Some(sides.iter().flatten().copied().cloned().collect::<Vec<_>>());
+            }
+            if total == 0 || total >= previous {
+                break;
+            }
+            previous = total;
+        }
+        if score == 0 {
+            break;
+        }
+    }
+    if let Some(mut better) = best {
+        number_lanes(&mut better, true);
+        *groups = better;
+    }
+    score
+}
+
+// Equal crossing costs in both directions allow a rail to fill a gap
+// below another without changing the chosen score.
+fn number_lanes(groups: &mut [Bundle], compact: bool) {
+    let mut occupied = vec![usize::MAX; groups.len() + 1];
+    for i in 0..groups.len() {
+        let b = &groups[i];
+        let mut lane = 1;
+        for c in &groups[..i] {
+            if c.sign != b.sign || c.end() < b.start() || c.start() > b.end() {
+                continue;
+            }
+            occupied[c.lane as usize] = i;
+            if !compact || b.cuts(c) != c.cuts(b) {
+                lane = lane.max(c.lane as usize + 1);
+            }
+        }
+        while occupied[lane] == i {
+            lane += 1;
+        }
+        groups[i].lane = lane as i32;
+    }
 }
 
 pub(super) struct Wire {
@@ -417,8 +627,9 @@ pub(super) struct Wire {
     pub color: &'static str,
 }
 
-pub(super) fn wires(d: &Diagram, links: &[Link], boxes: &[Bounds]) -> Vec<Option<Wire>> {
-    let Some(plan) = Plan::new(d, links) else {
+pub(super) fn wires(d: &Diagram, scene: &Scene, boxes: &[Bounds]) -> Vec<Option<Wire>> {
+    let links = &scene.links;
+    let Some(plan) = &scene.returns else {
         return vec![];
     };
     let mut result: Vec<Option<Wire>> = (0..links.len()).map(|_| None).collect();

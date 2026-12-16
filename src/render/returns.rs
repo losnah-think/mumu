@@ -1,5 +1,6 @@
 //! Dense approvals use the same real endpoints as the source graph. A correction
 //! stays beside its gate. Only wires returning to the same node share a rail.
+mod weave;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 type Point = (i32, i32);
@@ -77,10 +78,13 @@ pub(super) fn layout(
             return Some(Routing::Network(wires));
         }
     }
-    let plan = spine?;
+    let mut plan = spine?;
     if movable && plan.rows.len() > 3 {
         let mut wires = spine_wires(d, links, boxes, &plan);
         compact::pack(d, links, boxes, &mut wires);
+        if !plan.secondary && wires.iter().all(Option::is_some) {
+            weave::refine(&mut plan, d, links, boxes, spacing, &mut wires);
+        }
         return Some(Routing::Network(wires));
     }
     Some(Routing::Spine(plan))
@@ -88,6 +92,7 @@ pub(super) fn layout(
 
 pub(super) struct Plan {
     secondary: bool,
+    rails: Vec<Bundle>,
     rows: Vec<Row>,
     lanes: Vec<i32>,
     bends: Bends,
@@ -267,9 +272,11 @@ impl Plan {
         {
             return None;
         }
-        let (lanes, bends) = allocate(&mut rows, links, d, allow_turns);
+        let rails = allocate(&rows, links, d, allow_turns);
+        let (lanes, bends) = tracks(&rails, &mut rows, links);
         Some(Self {
             secondary,
+            rails,
             rows,
             lanes,
             bends,
@@ -348,7 +355,7 @@ struct Bends {
     gaps: BTreeMap<usize, i32>,
     // For each route that changes sides: the destination rail, the node
     // below the horizontal leg and the distance above its top.
-    tracks: BTreeMap<usize, (i32, usize, i32)>,
+    tracks: BTreeMap<usize, Vec<(i32, usize, i32)>>,
 }
 
 #[derive(Default, Clone)]
@@ -405,7 +412,7 @@ impl Bundle {
     }
 }
 
-fn allocate(rows: &mut [Row], links: &[Link], d: &Diagram, allow_turns: bool) -> (Vec<i32>, Bends) {
+fn allocate(rows: &[Row], links: &[Link], d: &Diagram, allow_turns: bool) -> Vec<Bundle> {
     let n = d.nodes.len();
     // Leave enough virtual positions between rows for one track per edge.
     let stride = links.len().max(rows.len()) as i32 + 4;
@@ -449,18 +456,28 @@ fn allocate(rows: &mut [Row], links: &[Link], d: &Diagram, allow_turns: bool) ->
     if original > 0 {
         improve(&mut best, original, rows, links, &rank, allow_turns);
     }
+    best
+}
+
+// Each change of side has a unique gap rank. Walk the rails toward the
+// destination so every feeder follows the exact same path after merging.
+fn tracks(best: &[Bundle], rows: &mut [Row], links: &[Link]) -> (Vec<i32>, Bends) {
+    let stride = links.len().max(rows.len()) as i32 + 4;
     let mut bends = Bends::default();
-    // A pair of rails shares a unique turn rank. The half containing
-    // the destination sets the arrival lane, the other owns the detour.
     let mut tracks: Vec<_> = best
         .iter()
-        .filter(|b| b.turn != 0 && b.taps.contains(&b.target))
+        .filter(|b| b.turn != 0 && !b.taps.contains(&b.target))
         .collect();
     tracks.sort_by_key(|b| b.turn);
     let mut caps = 0;
     let mut heights = BTreeMap::new();
     for b in tracks.iter().rev() {
-        let (pos, lane) = (b.turn, b.sign * b.lane);
+        let pos = b.turn;
+        let next = best
+            .iter()
+            .find(|a| a.target == b.target && a.sign != b.sign && a.taps.contains(&pos))
+            .unwrap();
+        let lane = next.sign * next.lane;
         let (node, offset) = if pos < 0 {
             // Clear the start marker above the first box.
             caps += 1;
@@ -471,18 +488,17 @@ fn allocate(rows: &mut [Row], links: &[Link], d: &Diagram, allow_turns: bool) ->
             *count += 1;
             (node, 24 + *count * PITCH)
         };
-        heights.insert(pos, (lane, node, offset));
-    }
-    for b in &best {
-        if b.turn != 0 && !b.taps.contains(&b.target) {
-            for &(_, edge, _) in &b.members {
-                bends.tracks.insert(edge, heights[&b.turn]);
-            }
-        }
+        heights.insert(pos, ((lane, node, offset), next));
     }
     let mut lanes = vec![0; links.len()];
     for b in best {
-        for (r, edge, exit) in b.members {
+        for &(r, edge, exit) in &b.members {
+            let mut rail = b;
+            while rail.turn != 0 && !rail.taps.contains(&rail.target) {
+                let (step, next) = heights[&rail.turn];
+                bends.tracks.entry(edge).or_default().push(step);
+                rail = next;
+            }
             lanes[edge] = b.sign * b.lane;
             if exit == Exit::Right {
                 rows[r].sign = b.sign;
@@ -554,6 +570,8 @@ struct Destination {
     target: i32,
     last: i32,
     options: Vec<[Bundle; 2]>,
+    pins: Vec<weave::Pin>,
+    early: Option<i32>,
 }
 
 impl Destination {
@@ -561,6 +579,14 @@ impl Destination {
         for list in sides.iter_mut() {
             list.retain(|b| b.target != self.target);
         }
+        let (_, pair, positions) = self.best_pair(sides, top);
+        for i in 0..2 {
+            if !pair[i].members.is_empty() || pair[i].turn != 0 {
+                sides[i].insert(positions[i], &pair[i]);
+            }
+        }
+    }
+    fn best_pair(&self, sides: &[Vec<&Bundle>; 2], top: bool) -> (usize, &[Bundle; 2], [usize; 2]) {
         let mut price = (usize::MAX, usize::MAX);
         let mut choice = (&self.options[0], [0, 0]);
         for pair in &self.options {
@@ -586,12 +612,7 @@ impl Destination {
                 }
             }
         }
-        let (pair, positions) = choice;
-        for i in 0..2 {
-            if !pair[i].members.is_empty() || pair[i].turn != 0 {
-                sides[i].insert(positions[i], &pair[i]);
-            }
-        }
+        (price.0, choice.0, choice.1)
     }
 }
 
@@ -649,6 +670,8 @@ fn destinations(rows: &[Row], links: &[Link], rank: &[i32]) -> Vec<Destination> 
                 target,
                 last: branches.last().unwrap().0,
                 options,
+                pins: branches,
+                early: None,
             }
         })
         .collect()
@@ -864,11 +887,13 @@ fn spine_wires(d: &Diagram, links: &[Link], boxes: &[Bounds], plan: &Plan) -> Ve
             let sign = lane.signum();
             let rail_x = |l: i32| l.signum() * (extent[usize::from(l > 0)] + PITCH * (l.abs() - 1));
             let rail = rail_x(lane);
-            let turn = plan.bends.tracks.get(&k).map(|&(other, before, offset)| {
-                let next = boxes[before];
-                (rail_x(other), next.y - next.ry - offset)
-            });
-            let arrival = if turn.is_some() { -sign } else { sign };
+            let turns = plan
+                .bends
+                .tracks
+                .get(&k)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let arrival = if turns.len() % 2 == 1 { -sign } else { sign };
             // A free side vertex accepts the wire directly. Otherwise
             // join the incoming stem, then end at the exact top vertex.
             let top = d.nodes[j].kind == "decision" && used[j][usize::from(arrival > 0)];
@@ -912,11 +937,14 @@ fn spine_wires(d: &Diagram, links: &[Link], boxes: &[Bounds], plan: &Plan) -> Ve
                     ),
                 )
             };
-            if let Some((other, level)) = turn {
-                points.extend([(rail, level), (other, level), (other, y)]);
-            } else {
-                points.push((rail, y));
+            let mut rail = rail;
+            for &(other, before, offset) in turns {
+                let next = boxes[before];
+                let level = next.y - next.ry - offset;
+                points.extend([(rail, level), (rail_x(other), level)]);
+                rail = rail_x(other);
             }
+            points.push((rail, y));
             points.push((x, y));
             if top {
                 points.push((b.x, b.y - b.ry));

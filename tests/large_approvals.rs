@@ -454,3 +454,26 @@ fn bidirectional_retry_and_parallel_steps_keep_separate_tracks() {
     };
     assert_ne!(&leg("d", "t")[0], leg("t", "d").last().unwrap());
 }
+
+#[test]
+fn multiple_switches_reduce_crossings_without_expanding_either_axis() {
+    let mut source =
+        String::from("flow \"구매 승인\" {\nstart s \"구매 요청\"\ntask q0 \"품의서 작성\"\n");
+    let mut edges = String::from("s -> q0 -> q1\n");
+    for i in 1..=36 {
+        let target = (31 * i / (i % 6 + 1) + 17) % i;
+        source += &format!("decision q{i} \"{i}차 결재\"\ntask r{i} \"{i}차 보완\"\n");
+        edges += &format!(
+            "q{i} -> q{} when \"승인\"\nq{i} -> r{i} when \"반려\"\nr{i} -> q{target}\n",
+            i + 1
+        );
+    }
+    source += &format!("end q37 \"발주 완료\"\n{edges}}}");
+    let svg = check(&source, 36);
+    // One switch per destination produced 25 intersections at 928 x 7188.
+    let [_, _, width, height] = numbers(attr(&svg, "viewBox"));
+    assert!(width <= 928 && height <= 7188, "{width} x {height}");
+    let crossings = svg.matches("data-flow-bridge=").count();
+    assert!(crossings <= 22, "{crossings}");
+    assert_eq!(svg, render(&parse(&source).unwrap()));
+}

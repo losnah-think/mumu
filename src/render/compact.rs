@@ -43,6 +43,17 @@ pub(super) fn pack(
     boxes: &mut [Bounds],
     wires: &mut [Option<Wire>],
 ) {
+    pack_with_margin(d, links, boxes, wires, 10);
+}
+
+// An eight-pixel half gap keeps adjacent 14px bridge arcs separate.
+pub(super) fn pack_with_margin(
+    d: &Diagram,
+    links: &[(usize, usize, &str)],
+    boxes: &mut [Bounds],
+    wires: &mut [Option<Wire>],
+    margin: i32,
+) {
     if wires.iter().any(Option::is_none)
         || d.nodes.first().is_some_and(|node| {
             node.properties.contains_key("ink.rankGap")
@@ -53,8 +64,8 @@ pub(super) fn pack(
     }
     let (mut x, mut y) = (Axis::default(), Axis::default());
     for (node, b) in d.nodes.iter().zip(boxes.iter()) {
-        x.keep(b.x, b.rx + 12);
-        y.keep(b.y, b.ry + 14);
+        x.keep(b.x, b.rx + margin + 2);
+        y.keep(b.y, b.ry + margin + 4);
         match node.kind.as_str() {
             "start" => y.keep(b.y - b.ry - 32, 28),
             "end" => y.keep(b.y + b.ry + 32, 28),
@@ -63,8 +74,8 @@ pub(super) fn pack(
     }
     for (&(i, _, text), w) in links.iter().zip(wires.iter().flatten()) {
         for &(px, py) in &w.points {
-            x.keep(px, 10);
-            y.keep(py, 10);
+            x.keep(px, margin);
+            y.keep(py, margin);
         }
         for s in w.points.windows(2) {
             let [(a, b), (c, e)] = [s[0], s[1]];

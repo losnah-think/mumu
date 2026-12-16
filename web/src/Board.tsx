@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FocusEvent, KeyboardEvent, PointerEvent } from 'react'
 import {
-  CircleAlert, Frame, Maximize2, Minimize2, Minus, MoveHorizontal, Plus, Route, Scan, SquarePen, Undo2, X,
+  CircleAlert, Frame, Maximize2, Minimize2, Minus, MoveHorizontal, Plus, Route, Scan, SquarePen, X,
 } from 'lucide-react'
 import { autoLayout, constrain, formats, isExternal, kinds, labelFields, moveNode, report, updateLabels, updateStyle } from './flow'
 import type { Preview } from './flow'
@@ -21,33 +21,27 @@ type Props = {
   notify: (message: string) => void
 }
 
+type Wire = { paths: SVGPathElement[]; nodes: SVGGElement[]; bridges: SVGGElement[]; label: string }
+
 type Drag = {
   pointer: number
   sx: number
   sy: number
   element: SVGGElement | null
   label?: string
+  wire?: Wire
   delta?: DOMPoint
 }
 
 const initial = { x: 0, y: 0, zoom: 1 }
 
-function returnView(canvas: HTMLDivElement, target?: SVGGElement) {
+function widthView(canvas: HTMLDivElement) {
   const box = canvas.querySelector('svg')!.viewBox.baseVal
   const { clientWidth: width, clientHeight: height } = canvas
   if (!width || !height || !box.width || !box.height) return initial
-  // The stage scales about its center after SVG has fit the viewBox into the canvas.
-  const fit = Math.min(width / box.width, height / box.height)
-  if (!target) {
-    const scale = width / box.width
-    return { x: 0, y: (box.height * scale - height) / 2, zoom: scale / fit }
-  }
-  const scale = Math.min(1.25, width / (2 * Number(target.dataset.rx) + 48))
-  return {
-    x: (box.x + box.width / 2 - Number(target.dataset.x)) * scale,
-    y: (box.y + box.height / 2 - Number(target.dataset.y)) * scale,
-    zoom: scale / fit,
-  }
+  const scale = width / box.width
+  const fit = Math.min(scale, height / box.height)
+  return { x: 0, y: (box.height * scale - height) / 2, zoom: scale / fit }
 }
 
 function NodeColors({ palette, getGroup }: { palette: string; getGroup: () => Element | undefined }) {
@@ -103,8 +97,11 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
         id:f.id,label:f.value,kind:f.kind,line:r.line,hint:r.role
       })))}
   },[result,structured])
-  const numbered = !overlay && svg.includes(' data-flow-return=')
-  const [previous, setPrevious] = useState<{ view: typeof initial; pill: SVGElement; target: SVGGElement }>()
+  const routed = !overlay && svg.includes(' data-flow-route=')
+  const wires = useRef(new Map<string, Wire>())
+  const [pinned, pin] = useState<Wire>()
+  const [hovered, hover] = useState<Wire>()
+  const active = pinned ?? hovered
   const node = !external && !structured ? result.diagram.nodes.find(n => n.id === selected) : undefined
   const evidence = node?.source && lines[node.source - 1]
   const sequence = result.diagram?.kind === 'sequence'
@@ -129,39 +126,108 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
   }, [svg, selected, overlay])
 
   useLayoutEffect(() => {
-    setView(numbered ? returnView(canvas.current!) : initial)
-  }, [numbered])
+    setView(routed ? widthView(canvas.current!) : initial)
+  }, [routed])
 
   useLayoutEffect(() => {
-    setPrevious(undefined)
-    if (!numbered) return
-    for (const pill of canvas.current!.querySelectorAll<SVGElement>('[data-flow-return]')) {
-      pill.tabIndex = 0
-      pill.setAttribute('role', 'button')
-      const label = pill.querySelector('title')?.textContent ?? pill.dataset.flowReturn
-      pill.setAttribute('aria-label', label + ' 단계로 이동')
+    pin(undefined)
+    hover(undefined)
+    if (!routed) return
+    const drawing = canvas.current!
+    const nodes = new Map(Array.from(drawing.querySelectorAll<SVGGElement>('g[data-id]'), n => [n.dataset.id, n]))
+    const paths = drawing.querySelectorAll<SVGPathElement>('path[data-flow-route]')
+    const routes = new Map<string, Wire>()
+    const hits = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+    hits.setAttribute('class', 'wire-hits')
+    paths[0]?.before(hits)
+    for (const path of paths) {
+      const { flowRoute, flowChain, flowFrom, flowTo } = path.dataset
+      const key = flowChain ? 'chain-' + flowChain : 'edge-' + flowRoute
+      const wire: Wire = wires.current.get(key) ?? { paths: [], nodes: [], bridges: [], label: '' }
+      wires.current.set(key, wire)
+      routes.set(flowRoute!, wire)
+      wire.paths.push(path)
+      for (const id of [flowFrom, flowTo]) {
+        const n = nodes.get(id)
+        if (n && !wire.nodes.includes(n)) wire.nodes.push(n)
+      }
+      // Keep all original strokes above the wider pointer targets, including at crossings.
+      const hit = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+      hit.setAttribute('d', path.getAttribute('d')!)
+      hits.append(hit)
+      hit.dataset.wire = path.dataset.wire = key
+      const badge = path.nextElementSibling
+      const label = badge?.nextElementSibling
+      if (badge?.matches('rect') && label?.matches('g[data-flow-label]:not([data-id])')) {
+        badge.setAttribute('data-wire', key)
+        label.setAttribute('data-wire', key)
+      }
     }
-  }, [numbered, svg])
+    for (const bridge of drawing.querySelectorAll<SVGGElement>('g[data-flow-bridge][data-over]')) {
+      const wire = routes.get(bridge.dataset.over!)
+      if (!wire) continue
+      bridge.dataset.wire = wire.paths[0].dataset.wire
+      wire.bridges.push(bridge)
+    }
+    for (const wire of wires.current.values()) {
+      wire.label = wire.nodes.map(n => n.getAttribute('aria-label')).join(' → ')
+      const first = wire.paths[0]
+      first.tabIndex = 0
+      first.setAttribute('role', 'button')
+      first.setAttribute('aria-label', wire.label + ' 경로 강조')
+      first.setAttribute('aria-pressed', 'false')
+    }
+    return () => {
+      wires.current.clear()
+      hits.remove()
+    }
+  }, [routed, svg])
 
   useLayoutEffect(() => {
-    if (!previous) return
-    const { target } = previous
-    target.classList.add('return-target')
-    target.focus({ preventScroll: true })
-    setView(returnView(canvas.current!, target))
-    return () => target.classList.remove('return-target')
-  }, [previous])
+    if (!active) return
+    const parts = [...active.paths, ...active.nodes, ...active.bridges]
+    for (const item of parts) item.classList.add('wire-active')
+    // Repaint the shared rail over coincident returns, but underneath joins and bridges.
+    const tail = active.paths.at(-1)!
+    const rail = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    if (active.paths.length > 1 && !tail.nextElementSibling?.matches('rect[data-wire]')) {
+      rail.setAttribute('d', tail.getAttribute('d')!)
+      rail.setAttribute('class', 'wire-active wire-rail')
+      canvas.current!.querySelector('[data-flow-join], [data-flow-bridge], g[data-id]')?.before(rail)
+    }
+    active.paths[0].setAttribute('aria-pressed', String(!!pinned))
+    return () => {
+      rail.remove()
+      for (const item of parts) item.classList.remove('wire-active')
+      active.paths[0].setAttribute('aria-pressed', 'false')
+    }
+  }, [active, pinned])
 
-  function follow(pill: SVGElement) {
-    const target = canvas.current!.querySelector<SVGGElement>('g[data-id="' + CSS.escape(pill.dataset.flowReturn!) + '"]')
-    if (!target) return
-    select('')
-    setPrevious({ view, pill, target })
+  useLayoutEffect(() => {
+    if (!pinned) return
+    const dismiss = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') trace()
+    }
+    document.addEventListener('keydown', dismiss)
+    return () => document.removeEventListener('keydown', dismiss)
+  }, [pinned])
+
+  function wireAt(target: EventTarget) {
+    const key = (target as Element).closest<SVGElement>('[data-wire]')?.dataset.wire
+    return key ? wires.current.get(key) : undefined
+  }
+
+  function trace(wire?: Wire) {
+    hover(undefined)
+    pin(wire)
+    wire?.paths[0].focus({ preventScroll: true })
   }
 
   function reveal(event: FocusEvent<HTMLDivElement>) {
     if (!event.target.matches(':focus-visible')) return
-    const item = event.target.getBoundingClientRect()
+    const wire = wireAt(event.target)
+    hover(wire)
+    const item = (wire?.nodes[0] ?? event.target).getBoundingClientRect()
     const frame = event.currentTarget.getBoundingClientRect()
     const margin = canvas.current!.parentElement!.offsetTop + 12
     if (item.left >= frame.left && item.right <= frame.right && item.top >= frame.top + margin && item.bottom <= frame.bottom - margin) return
@@ -174,7 +240,7 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
 
   function zoomBy(step: number) {
     const zoom = Math.max(.5, view.zoom + step)
-    const ratio = numbered ? zoom / view.zoom : 1
+    const ratio = routed ? zoom / view.zoom : 1
     setView({ x: view.x * ratio, y: view.y * ratio, zoom })
   }
 
@@ -199,11 +265,12 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
 
   function start(event: PointerEvent<HTMLDivElement>) {
     if (!valid || event.button !== 0 || !event.isPrimary) return
-    if (numbered && (event.target as Element).closest('[data-flow-return]')) return
     const element = (event.target as Element).closest<SVGGElement>('g[data-id]')
     const label = (event.target as Element).closest<SVGRectElement>('rect[data-label]')?.dataset.label
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { pointer: event.pointerId, sx: event.clientX, sy: event.clientY, element, label }
+    const wire = routed ? wireAt(event.target) : undefined
+    if (wire) event.preventDefault()
+    drag.current = { pointer: event.pointerId, sx: event.clientX, sy: event.clientY, element, label, wire }
   }
 
   function move(event: PointerEvent<HTMLDivElement>) {
@@ -236,15 +303,21 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
       if (event.type === 'pointercancel' || !valid) return
       if (d.delta) place(d.element, d.delta.x, d.delta.y, true)
       else select(id!)
-    } else if (!d.delta && event.type !== 'pointercancel') select(d.label ?? '')
+    } else if (!d.delta && event.type !== 'pointercancel') {
+      if (routed) trace(d.wire)
+      select(d.label ?? '')
+    }
   }
 
   function keyboard(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === 'Escape') return select('')
-    const pill = numbered && (event.target as Element).closest<SVGElement>('[data-flow-return]')
-    if (pill && (event.key === 'Enter' || event.key === ' ')) {
+    if (event.key === 'Escape') {
+      hover(undefined)
+      return select('')
+    }
+    const wire = routed && wireAt(event.target)
+    if (wire && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault()
-      return follow(pill)
+      return trace(wire)
     }
     const group = (event.target as Element).closest<SVGGElement>('g[data-id]')
     if (!group || !valid) return
@@ -266,24 +339,29 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
   const full = expanded ? '편집기 표시' : '그림만 보기'
   return <section className="board" aria-label="다이어그램" data-selected={overlay ? selected || undefined : node?.id}>
     <div className="canvas-title">
-      <div className="metadata"><Route />{overlay
+      <div className="metadata"><Route />{active
+        ? <span className="wire-caption" title={active.label} role="status">{active.label}</span>
+        : overlay
         ? <>{structured?'Flow':formats[overlay.format]}<span className="divider" /><span className="type-name">{overlay.diagramType}</span></>
         : <>{kinds[result.diagram!.kind]}<span className="divider" />노드 {result.diagram!.nodes.length}개</>}</div>
-      {previous && <button className="tool auto return-back" onClick={() => {
-        previous.pill.focus({ preventScroll: true })
-        setView(previous.view)
-        setPrevious(undefined)
-      }}><Undo2 />이전 위치</button>}
       <button className="tool" title={full} aria-label={full} onClick={expand}>{expanded ? <Minimize2 /> : <Maximize2 />}</button>
     </div>
-    <div className="viewport" onFocus={numbered ? reveal : undefined}
-      onClick={numbered ? event => {
-        const pill = (event.target as Element).closest<SVGElement>('[data-flow-return]')
-        if (!pill) return
-        event.preventDefault()
-        follow(pill)
+    <div className="viewport" onFocus={routed ? reveal : undefined}
+      onPointerOver={routed ? event => {
+        if (!drag.current && event.pointerType !== 'touch') hover(wireAt(event.target))
       } : undefined}
-      aria-label={overlay ? '그림의 문구를 선택하거나 배경을 끌어 이동하세요.' : '배경을 끌면 화면이 이동합니다. 노드는 드래그하거나 방향키로 옮기세요.'}
+      onClick={routed ? event => {
+        if (event.detail === 0) trace(wireAt(event.target))
+      } : undefined}
+      onPointerLeave={routed ? () => hover(undefined) : undefined}
+      onBlur={routed ? () => hover(undefined) : undefined}
+      onWheel={routed ? event => {
+        if (event.ctrlKey || event.metaKey || drag.current) return
+        const { deltaX, deltaY } = event
+        setView(v => ({ ...v, x: v.x - deltaX, y: v.y - deltaY }))
+      } : undefined}
+      aria-label={routed ? '연결선을 선택해 경로를 강조하세요. 빈 곳을 누르거나 Esc를 누르면 해제됩니다.' :
+        overlay ? '그림의 문구를 선택하거나 배경을 끌어 이동하세요.' : '배경을 끌면 화면이 이동합니다. 노드는 드래그하거나 방향키로 옮기세요.'}
       onPointerDown={start} onPointerMove={move} onPointerUp={stop} onPointerCancel={stop} onKeyDown={keyboard}>
       <div className="stage" style={{ transform: 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.zoom + ')' }}>
         {overlay ? <SourceDiagram result={overlay} selected={selected} valid={valid&&!picking} select={select} /> : drawing}
@@ -302,9 +380,9 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
       <div className="zoom">
         <button title="축소" aria-label="축소" disabled={view.zoom <= .5} onClick={() => zoomBy(-.25)}><Minus /></button>
         <button title="기본 크기" onClick={() => setView(initial)}>{Math.round(view.zoom * 100)}%</button>
-        <button title="확대" aria-label="확대" disabled={view.zoom >= (numbered ? 32 : 5)} onClick={() => zoomBy(.25)}><Plus /></button>
+        <button title="확대" aria-label="확대" disabled={view.zoom >= (routed ? 32 : 5)} onClick={() => zoomBy(.25)}><Plus /></button>
         <span className="divider" />
-        {numbered && <button title="너비에 맞추기" aria-label="너비에 맞추기" onClick={() => setView(returnView(canvas.current!))}><MoveHorizontal /></button>}
+        {routed && <button title="너비에 맞추기" aria-label="너비에 맞추기" onClick={() => setView(widthView(canvas.current!))}><MoveHorizontal /></button>}
         <button title="화면에 맞추기" aria-label="화면에 맞추기" onClick={() => setView(initial)}><Scan /></button>
       </div>
     </div>

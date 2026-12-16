@@ -219,39 +219,20 @@ pub(super) fn route(
                 (t == j && boxes[k].y > b.y + b.ry && (boxes[k].x < b.x) == (side < 0)).then_some(k)
             })
             .collect();
-        let diamond = d.nodes[j].kind == "decision"
+        let diamond = d.nodes[j].kind == "decision";
+        let occupied = diamond
             && links
                 .iter()
                 .any(|&(k, t, _)| k == j && (boxes[t].x - b.x).signum() == side);
-        let (order, dy) = fan(&mut sources, i, boxes, if diamond { 9 } else { b.ry - 10 });
+        let (order, dy) = fan(&mut sources, i, boxes, if diamond { 0 } else { b.ry - 10 });
         let from = side * a.x + a.rx;
-        let (tx, ty, rail) = if diamond {
-            // The side vertex already carries a guard. Dock below that
-            // vertex and outside the loops nested inside this return.
-            let delta = (b.ry * 2 / 3 + dy).clamp(16, b.ry - 6);
-            let outside = links
-                .iter()
-                .filter_map(|&(k, t, _)| {
-                    let (s, v) = (boxes[k], boxes[t]);
-                    (s.y > b.y && s.y < a.y && v.y > s.y && side * (v.x - s.x) > 0)
-                        .then_some(side * v.x + v.rx)
-                })
-                .max()
-                .unwrap_or(from);
-            (
-                b.x + side * b.rx * (b.ry - delta) / b.ry,
-                b.y + delta,
-                outside.max(from) + 24 + order * 16,
-            )
-        } else {
-            let outside = boxes
-                .iter()
-                .filter(|v| v.y >= b.y && v.y <= a.y)
-                .map(|v| side * v.x + v.rx)
-                .max()
-                .unwrap_or(from);
-            (b.x + side * b.rx, b.y + dy, outside + 42 + order * 30)
-        };
+        let outside = boxes
+            .iter()
+            .filter(|v| v.y >= b.y && v.y <= a.y)
+            .map(|v| side * v.x + v.rx)
+            .max()
+            .unwrap_or(from);
+        let rail = outside + 42 + order * 30;
         let rail = side
             * if text.is_empty() {
                 rail
@@ -259,10 +240,14 @@ pub(super) fn route(
                 rail.max(from + label_width() + 36 + order * 30)
             };
         let from = side * from;
-        return Some((
-            vec![(from, a.y), (rail, a.y), (rail, ty), (tx, ty)],
-            ((from + rail) / 2, a.y),
-        ));
+        let mut path = vec![(from, a.y), (rail, a.y)];
+        if occupied {
+            let entry = b.y - b.ry;
+            path.extend([(rail, entry - 22), (b.x, entry - 22), (b.x, entry)]);
+        } else {
+            path.extend([(rail, b.y + dy), (b.x + side * b.rx, b.y + dy)]);
+        }
+        return Some((path, ((from + rail) / 2, a.y)));
     }
     if end <= start {
         return None;
@@ -281,7 +266,11 @@ pub(super) fn route(
             })
             .collect();
         let (_, dx) = fan(&mut sources, i, boxes, b.rx - 18);
-        let to = b.x + side * dx;
+        let to = if d.nodes[j].kind == "decision" {
+            b.x
+        } else {
+            b.x + side * dx
+        };
         return Some((
             vec![(from, a.y), (to, a.y), (to, end)],
             ((from + to) / 2, a.y),

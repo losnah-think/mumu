@@ -127,7 +127,7 @@ fn manually_positioned_decisions_keep_their_free_ports() {
 }
 
 #[test]
-fn repeated_entries_keep_separate_ports_in_drawio() {
+fn repeated_entries_share_a_terminal_segment_at_the_side_midpoint() {
     let source = r#"flow "rework" {
         start s "Submit"
         task a "Check"
@@ -147,19 +147,27 @@ fn repeated_entries_keep_separate_ports_in_drawio() {
         t -> a
         r -> a
     }"#;
-    let xml = drawio(&parse(source).unwrap());
-    let port = |id, key: &str| {
-        let edge = cell(&xml, id);
-        assert!(edge.contains("entryPerimeter=0;"));
-        let value = edge.split_once(key).unwrap().1.split(';').next().unwrap();
-        assert!(value.len() <= 7);
-        value.parse::<f64>().unwrap()
-    };
-    for (first, second, key) in [
-        ("edge:c:r:1", "edge:b:r:1", "entryX="),
-        ("edge:t:a:1", "edge:r:a:1", "entryY="),
+    let d = parse(source).unwrap();
+    let xml = drawio(&d);
+    for (first, second, port) in [
+        ("edge:c:r:1", "edge:b:r:1", "entryX=1;entryY=0.5;"),
+        ("edge:t:a:1", "edge:r:a:1", "entryX=0;entryY=0.5;"),
     ] {
-        let (p, q) = (port(first, key), port(second, key));
-        assert!(0. < p && p < 0.5 && 0.5 < q && q < 1.);
+        let tails = [first, second].map(|id| {
+            let edge = cell(&xml, id);
+            assert!(edge.contains("entryPerimeter=0;") && edge.contains(port));
+            edge.rsplit_once("<mxPoint ").unwrap().1
+        });
+        assert_eq!(tails[0], tails[1]);
     }
+    // Guards belong to their own approach, before the two wires share a trunk.
+    for id in ["edge:b:r:1", "edge:c:r:1"] {
+        assert!(cell(&xml, id).contains(r#"<mxGeometry relative="1" x="-0."#));
+    }
+    assert_eq!(
+        flow_intelligence::render(&d)
+            .matches("data-flow-join=")
+            .count(),
+        2
+    );
 }

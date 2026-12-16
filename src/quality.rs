@@ -204,6 +204,7 @@ fn run(d: &Diagram, profile: &str, lines: Option<&[String]>) -> Result<Value, St
             ));
         }
     }
+    let mut marks = (0, 0);
     if structurally_valid {
         if count > 1 && !matches!(d.kind, Kind::Timeline | Kind::Waterfall) {
             let mut seen = HashSet::new();
@@ -214,7 +215,7 @@ fn run(d: &Diagram, profile: &str, lines: Option<&[String]>) -> Result<Value, St
             }
         }
         semantics(d, &mut out);
-        composition(d, &mut out)?;
+        marks = composition(d, &mut out)?;
     }
     let count_level = |level: &str| out.iter().filter(|item| item["severity"] == level).count();
     let errors = count_level("error");
@@ -223,7 +224,7 @@ fn run(d: &Diagram, profile: &str, lines: Option<&[String]>) -> Result<Value, St
         "profile":profile,"passed":errors==0&&(profile=="standard"||warnings==0),
         "errors":errors,"warnings":warnings,"recommendations":count_level("recommendation"),
         "coverage":{"nodes":d.nodes.len(),"edges":d.edges.len(),"components":count,"owners":owners,
-            "sources":sources,"verified":lines.map(|_|verified),"geometryChecked":structurally_valid},
+            "sources":sources,"verified":lines.map(|_|verified),"geometryChecked":structurally_valid,"bridges":marks.0,"junctions":marks.1},
         "diagnostics":out
     }))
 }
@@ -444,13 +445,49 @@ impl Rect {
 fn related(a: &Edge, b: &Edge) -> bool {
     a.from == b.from || a.to == b.to || a.to == b.from || a.from == b.to
 }
-fn shared(a: &[Point], b: &[Point], common_port: bool) -> bool {
+type Marks = HashSet<(i32, i32)>;
+
+// A merge is intentional only if both edges reach the same node along
+// identical final legs and a visible dot marks their exact confluence.
+fn shared_tail(a: &[Point], b: &[Point], joins: &Marks) -> usize {
+    if joins.is_empty() || a.last() != b.last() {
+        return 0;
+    }
+    let mut count = 0;
+    let mut contact = *a.last().unwrap();
+    for (&p, &q) in a.iter().rev().skip(1).zip(b.iter().rev().skip(1)) {
+        if p == q {
+            contact = p;
+            count += 1;
+            continue;
+        }
+        if p.0 == q.0 && q.0 == contact.0 && (p.1 - contact.1) * (q.1 - contact.1) > 0. {
+            contact = if (p.1 - contact.1).abs() < (q.1 - contact.1).abs() {
+                p
+            } else {
+                q
+            };
+            count += 1;
+        }
+        break;
+    }
+    if joins.contains(&(contact.0 as i32, contact.1 as i32)) {
+        count
+    } else {
+        0
+    }
+}
+
+fn shared(a: &[Point], b: &[Point], common_port: bool, tail: usize) -> bool {
     let overlap =
         |x: f64, y: f64, p: f64, q: f64| x.max(y).min(p.max(q)) - x.min(y).max(p.min(q)) >= 8.;
-    a.windows(2).any(|s| {
+    a.windows(2).rev().enumerate().any(|(i, s)| {
         let ((x, y), (u, v)) = (s[0], s[1]);
         (x == u || y == v)
-            && b.windows(2).any(|t| {
+            && b.windows(2).rev().enumerate().any(|(j, t)| {
+                if i == j && i < tail {
+                    return false;
+                }
                 // A hand-placed fork or join can share its first or last leg.
                 if common_port
                     && ((s[0] == t[0] && s[0] == a[0] && t[0] == b[0])
@@ -467,12 +504,19 @@ fn shared(a: &[Point], b: &[Point], common_port: bool) -> bool {
 
 // Both segments must straddle the other. Exclude endpoint touches, tangents
 // and collinear runs, which are measured separately by shared().
-fn crossing(a: &[Point], b: &[Point]) -> bool {
+fn crossing(a: &[Point], b: &[Point], bridges: &Marks) -> bool {
     let side = |p: Point, q: Point, r: Point| (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0);
     a.windows(2).any(|s| {
         b.windows(2).any(|t| {
-            side(s[0], s[1], t[0]) * side(s[0], s[1], t[1]) < 0.
-                && side(t[0], t[1], s[0]) * side(t[0], t[1], s[1]) < 0.
+            let intersects = side(s[0], s[1], t[0]) * side(s[0], s[1], t[1]) < 0.
+                && side(t[0], t[1], s[0]) * side(t[0], t[1], s[1]) < 0.;
+            if !intersects || bridges.is_empty() {
+                return intersects;
+            }
+            let (v, h) = if s[0].0 == s[1].0 { (s, t) } else { (t, s) };
+            v[0].0 != v[1].0
+                || h[0].1 != h[1].1
+                || !bridges.contains(&(v[0].0 as i32, h[0].1 as i32))
         })
     })
 }
@@ -526,7 +570,8 @@ fn route(s: &str) -> Option<Vec<Point>> {
 struct Paths {
     lines: Vec<Vec<Point>>,
     labels: Vec<Rect>,
-    returns: Vec<(Rect, String)>,
+    joins: Marks,
+    bridges: Marks,
 }
 fn paths(svg: &str) -> Option<Paths> {
     let mut reader = Reader::from_str(svg);
@@ -547,28 +592,33 @@ fn paths(svg: &str) -> Option<Paths> {
                         .flatten()
                         .and_then(|a| String::from_utf8(a.value.into_owned()).ok())
                 };
-                if e.name().as_ref() == b"path" && attr("fill").as_deref() == Some("none") {
+                let point = |s: String| {
+                    let (x, y) = s.split_once(' ')?;
+                    Some((x.parse().ok()?, y.parse().ok()?))
+                };
+                if e.name().as_ref() == b"circle"
+                    && let Some(p) = attr("data-flow-join")
+                {
+                    paths.joins.insert(point(p)?);
+                } else if e.name().as_ref() == b"g"
+                    && let Some(p) = attr("data-flow-bridge")
+                {
+                    paths.bridges.insert(point(p)?);
+                } else if e.name().as_ref() == b"path" && attr("fill").as_deref() == Some("none") {
                     paths.lines.push(route(&attr("d")?)?);
                 } else if e.name().as_ref() == b"g"
                     && attr("data-id").is_none()
-                    && let Some(b) = attr("data-flow-box").or_else(|| attr("data-return-box"))
+                    && let Some(b) = attr("data-flow-box")
                 {
                     let mut parts = b.split_whitespace().map(str::parse::<f64>);
                     let l = parts.next()?.ok()?;
                     let t = parts.next()?.ok()?;
-                    let area = Rect {
+                    paths.labels.push(Rect {
                         l,
                         t,
                         r: l + parts.next()?.ok()?,
                         b: t + parts.next()?.ok()?,
-                    };
-                    if let Some(dest) =
-                        attr("data-flow-return").or_else(|| attr("data-return-target"))
-                    {
-                        paths.returns.push((area, dest));
-                    } else {
-                        paths.labels.push(area);
-                    }
+                    });
                 }
             }
             Event::End(_) => depth -= 1,
@@ -577,7 +627,7 @@ fn paths(svg: &str) -> Option<Paths> {
     }
 }
 
-fn composition(d: &Diagram, out: &mut Vec<Value>) -> Result<(), String> {
+fn composition(d: &Diagram, out: &mut Vec<Value>) -> Result<(usize, usize), String> {
     let boxes: Vec<_> = render::geometry(d).into_iter().map(Rect::center).collect();
     let panels: Vec<_> = if d.groups.is_empty() {
         vec![]
@@ -620,7 +670,7 @@ fn composition(d: &Diagram, out: &mut Vec<Value>) -> Result<(), String> {
         }
     }
     if matches!(d.kind, Kind::Timeline | Kind::Waterfall) || d.edges.is_empty() {
-        return Ok(());
+        return Ok((0, 0));
     }
     let layout = paths(&render(d)).ok_or("SVG에서 연결선과 문구의 위치를 읽지 못했습니다.")?;
     let labels: Vec<_> = d
@@ -639,6 +689,35 @@ fn composition(d: &Diagram, out: &mut Vec<Value>) -> Result<(), String> {
     let mut bounds = Vec::new();
     for (i, (path, e)) in layout.lines.iter().zip(&d.edges).enumerate() {
         for (&b, n) in boxes.iter().zip(&d.nodes) {
+            if decisions
+                && n.kind == "decision"
+                && n.shape.is_none()
+                && (e.from == n.id || e.to == n.id)
+            {
+                let (x, y) = ((b.l + b.r) / 2., (b.t + b.b) / 2.);
+                let ports = [(x, b.t), (b.r, y), (x, b.b), (b.l, y)];
+                if (e.from == n.id && !ports.contains(&path[0]))
+                    || (e.to == n.id && !ports.contains(&path[path.len() - 1]))
+                {
+                    out.push(node(
+                        edge(
+                            issue(
+                                "error",
+                                "off_vertex",
+                                e.line,
+                                format!(
+                                    "‘{}’의 연결선 끝점이 마름모 꼭짓점에서 벗어났습니다.",
+                                    n.label
+                                ),
+                                "수동 위치를 확인하고 자동 배치로 복원하세요.",
+                            ),
+                            d,
+                            i,
+                        ),
+                        n,
+                    ));
+                }
+            }
             if e.from != n.id && e.to != n.id && path.windows(2).any(|s| b.crossed(s[0], s[1])) {
                 out.push(node(
                     edge(
@@ -659,11 +738,9 @@ fn composition(d: &Diagram, out: &mut Vec<Value>) -> Result<(), String> {
         }
         if decisions {
             let area = Rect::enclosing(path);
-            if let Some(j) = bounds
-                .iter()
-                .enumerate()
-                .position(|(j, &other)| area.overlaps(other) && crossing(path, &layout.lines[j]))
-            {
+            if let Some(j) = bounds.iter().enumerate().position(|(j, &other)| {
+                area.overlaps(other) && crossing(path, &layout.lines[j], &layout.bridges)
+            }) {
                 let mut v = edge(
                     issue(
                         "warning",
@@ -686,7 +763,12 @@ fn composition(d: &Diagram, out: &mut Vec<Value>) -> Result<(), String> {
         if let Some(j) = layout.lines[..i].iter().enumerate().find_map(|(j, p)| {
             let other = &d.edges[j];
             let common_port = manual && (e.from == other.from || e.to == other.to);
-            ((decisions || !related(e, other)) && shared(path, p, common_port)).then_some(j)
+            let tail = if e.to == other.to {
+                shared_tail(path, p, &layout.joins)
+            } else {
+                0
+            };
+            ((decisions || !related(e, other)) && shared(path, p, common_port, tail)).then_some(j)
         }) {
             let mut v = edge(
                 issue(
@@ -701,30 +783,6 @@ fn composition(d: &Diagram, out: &mut Vec<Value>) -> Result<(), String> {
             );
             v["relatedEdge"] = json!(j);
             out.push(v);
-        }
-    }
-    for (k, (area, dest)) in layout.returns.iter().enumerate() {
-        if (boxes
-            .iter()
-            .chain(&layout.labels)
-            .any(|b| area.overlaps(*b))
-            || layout.returns[..k].iter().any(|(b, _)| area.overlaps(*b))
-            || layout
-                .lines
-                .iter()
-                .any(|p| p.windows(2).any(|s| area.crossed(s[0], s[1]))))
-            && let Some(n) = d.nodes.iter().find(|n| n.id == *dest)
-        {
-            out.push(node(
-                issue(
-                    "warning",
-                    "return_overlap",
-                    n.line,
-                    format!("‘{}’의 복귀 표시가 다른 요소와 겹칩니다.", n.label),
-                    "복귀 표시 근처의 노드를 옮기거나 자동 배치를 적용하세요.",
-                ),
-                n,
-            ));
         }
     }
     for (k, (&b, &i)) in layout.labels.iter().zip(&labels).enumerate() {
@@ -779,5 +837,5 @@ fn composition(d: &Diagram, out: &mut Vec<Value>) -> Result<(), String> {
             out.push(v)
         }
     }
-    Ok(())
+    Ok((layout.bridges.len(), layout.joins.len()))
 }

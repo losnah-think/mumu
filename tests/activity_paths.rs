@@ -1,5 +1,5 @@
 use flow_intelligence::{parse, quality::audit, render};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 type Point = (i32, i32);
 
@@ -37,28 +37,72 @@ fn check_routes(source: &str) -> String {
             None
         }
     };
-    // Integer horizontal/vertical legs must meet at an integer coordinate.
-    // Permit a common port, but no shared run, even in opposite directions.
-    let mut occupied = HashMap::new();
+    let coords = |key: &str| -> HashSet<Point> {
+        svg.split(&format!(" {key}=\""))
+            .skip(1)
+            .map(|s| {
+                let (x, y) = s.split('"').next().unwrap().split_once(' ').unwrap();
+                (x.parse().unwrap(), y.parse().unwrap())
+            })
+            .collect()
+    };
+    let dots = coords("data-flow-join");
+    let arcs = coords("data-flow-bridge");
+    let mut occupied = HashMap::<Point, Vec<(usize, usize)>>::new();
+    let mut expanded = Vec::new();
     for (i, route) in routes.iter().enumerate() {
-        assert!(route.len() >= 2);
+        let mut pixels = vec![route[0]];
         for pair in route.windows(2) {
             let ((x, y), (u, v)) = (pair[0], pair[1]);
             assert!(x == u || y == v);
             let (dx, dy) = (u - x, v - y);
-            for k in 0..=dx.abs() + dy.abs() {
-                let p = (x + k * dx.signum(), y + k * dy.signum());
-                if let Some(j) = occupied.insert(p, i)
-                    && i != j
-                    && endpoint(i, p).is_none_or(|id| endpoint(j, p) != Some(id))
+            for k in 1..=dx.abs() + dy.abs() {
+                pixels.push((x + k * dx.signum(), y + k * dy.signum()));
+            }
+        }
+        for (p, id) in [
+            (route[0], &d.edges[i].from),
+            (*route.last().unwrap(), &d.edges[i].to),
+        ] {
+            let tag = svg.split_once(&format!("data-id=\"{id}\"")).unwrap().1;
+            let attr = |s: &str| {
+                tag.split_once(&format!("data-{s}=\""))
+                    .unwrap()
+                    .1
+                    .split('"')
+                    .next()
+                    .unwrap()
+                    .parse::<i32>()
+                    .unwrap()
+            };
+            let (x, y, w, h) = (attr("x"), attr("y"), attr("rx"), attr("ry"));
+            assert!(
+                [(x + w, y), (x - w, y), (x, y - h), (x, y + h)].contains(&p),
+                "{id} {p:?}"
+            );
+        }
+        expanded.push(pixels);
+    }
+    // Only an explicitly marked merge can share a run. From the dot
+    // onward every pixel must agree, including the final arrow tip.
+    for (i, path) in expanded.iter().enumerate() {
+        let mut merged = HashSet::new();
+        for (k, &p) in path.iter().enumerate() {
+            let others = occupied.entry(p).or_default();
+            for &(j, m) in others.iter() {
+                if merged.contains(&j)
+                    || endpoint(i, p).is_some_and(|id| endpoint(j, p) == Some(id))
                 {
-                    let (first, second) = (&d.edges[j], &d.edges[i]);
-                    panic!(
-                        "{} → {} and {} → {} intersect at {p:?}",
-                        first.from, first.to, second.from, second.to
-                    );
+                    continue;
+                }
+                if dots.contains(&p) && d.edges[i].to == d.edges[j].to {
+                    assert_eq!(path[k..], expanded[j][m..]);
+                    merged.insert(j);
+                } else {
+                    assert!(arcs.contains(&p), "edges {i} and {j} intersect at {p:?}");
                 }
             }
+            others.push((i, k));
         }
     }
     let report = audit(&d, "showcase").unwrap();

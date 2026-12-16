@@ -1,7 +1,8 @@
-//! On-page references for dense review chains. An edge still has exactly
-//! one path, one guard and one real destination in the source graph.
+//! Dense approvals use the same real endpoints as the source graph. A correction
+//! stays beside its gate. Only wires returning to the same node share a rail.
 use super::*;
-
+use std::collections::{BTreeMap, BTreeSet};
+type Point = (i32, i32);
 type Link<'a> = (usize, usize, &'a str);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -11,34 +12,23 @@ enum Exit {
     Left,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct ReturnPort {
-    pub x: i32,
-    pub y: i32,
-    pub rx: i32,
-    pub ry: i32,
-    pub number: usize,
-    pub badge_dy: i32,
-    exit: Exit,
-}
-
 struct Row {
     main: usize,
-    side: Vec<usize>,
+    sides: [Vec<usize>; 2],
     jumps: Vec<(usize, Exit)>,
+    sign: i32,
 }
 
 pub(super) struct Plan {
     rows: Vec<Row>,
-    // Node index -> destination number. All incoming returns share a
-    // destination badge, even if two nodes have identical display text.
-    numbers: Vec<Option<usize>>,
+    lanes: Vec<i32>,
+    band: Option<Band>,
+    chains: Vec<Option<usize>>,
 }
 
 impl Plan {
     pub(super) fn new(d: &Diagram, links: &[Link]) -> Option<Self> {
-        // Four or fewer simultaneous returns fit on ordinary action ports.
-        if !activity::enabled(d) || d.nodes.iter().filter(|n| n.kind == "decision").count() < 5 {
+        if !activity::enabled(d) {
             return None;
         }
         let n = d.nodes.len();
@@ -63,6 +53,7 @@ impl Plan {
         // its correction steps up to (but excluding) the first shared step.
         let mut seen = vec![false; n];
         let mut rows = Vec::new();
+        let mut chains = vec![None; links.len()];
         let start = d
             .nodes
             .iter()
@@ -81,63 +72,63 @@ impl Plan {
                 seen[current] = true;
                 rows.push(Row {
                     main: current,
-                    side: vec![],
+                    sides: Default::default(),
                     jumps: vec![],
+                    sign: 1,
                 });
                 let Some(&edge) = outgoing[current].first() else {
                     break;
                 };
                 let to = links[edge].1;
                 if seen[to] {
-                    let exit = if d.nodes[current].kind == "decision" {
-                        Exit::Down
-                    } else {
-                        Exit::Right
-                    };
-                    rows.last_mut()?.jumps.push((edge, exit));
+                    chains[edge] = Some(edge);
+                    rows.last_mut()?.jumps.push((edge, Exit::Down));
                     break;
                 }
                 current = to;
             }
             for row in &mut rows[base..] {
-                if let Some(&edge) = outgoing[row.main].get(2) {
-                    row.jumps.push((edge, Exit::Left));
-                }
-                let Some(mut edge) = outgoing[row.main].get(1).copied() else {
-                    continue;
-                };
-                loop {
-                    let to = links[edge].1;
-                    if seen[to] || incoming[to] > 1 || outgoing[to].len() > 1 {
-                        row.jumps.push((edge, Exit::Right));
-                        break;
-                    }
-                    seen[to] = true;
-                    row.side.push(to);
-                    let Some(&next) = outgoing[to].first() else {
-                        break;
+                for (slot, exit) in [Exit::Right, Exit::Left].into_iter().enumerate() {
+                    let Some(&first) = outgoing[row.main].get(slot + 1) else {
+                        continue;
                     };
-                    edge = next;
+                    let mut edge = first;
+                    loop {
+                        chains[edge] = Some(first);
+                        let to = links[edge].1;
+                        if seen[to] || incoming[to] > 1 || outgoing[to].len() > 1 {
+                            row.jumps.push((edge, exit));
+                            break;
+                        }
+                        seen[to] = true;
+                        row.sides[slot].push(to);
+                        let Some(&next) = outgoing[to].first() else {
+                            break;
+                        };
+                        edge = next;
+                    }
                 }
             }
         }
-        if rows.iter().map(|r| r.jumps.len()).sum::<usize>() < 5 {
+        // A side vertex is a single port. Even a short chain needs the
+        // rail router when multiple corrections enter one step or when
+        // a reviewer is both an entry and an exit on the same side.
+        let mut targets = BTreeSet::new();
+        if rows.iter().map(|r| r.jumps.len()).sum::<usize>() < 5
+            && rows.iter().flat_map(|r| &r.jumps).all(|&(k, _)| {
+                let j = links[k].1;
+                d.nodes[j].kind != "decision" && targets.insert(j)
+            })
+        {
             return None;
         }
-        let mut numbers = vec![None; n];
-        for &(edge, _) in rows.iter().flat_map(|r| &r.jumps) {
-            numbers[links[edge].1] = Some(0)
-        }
-        let mut code = 0;
-        for row in &rows {
-            for &i in std::iter::once(&row.main).chain(&row.side) {
-                if let Some(slot) = &mut numbers[i] {
-                    code += 1;
-                    *slot = code;
-                }
-            }
-        }
-        Some(Self { rows, numbers })
+        let (lanes, band) = allocate(&mut rows, links, d);
+        Some(Self {
+            rows,
+            lanes,
+            band,
+            chains,
+        })
     }
 
     fn column(&self, d: &Diagram, links: &[Link], boxes: &[Bounds]) -> i32 {
@@ -150,7 +141,7 @@ impl Plan {
         let side = self
             .rows
             .iter()
-            .flat_map(|row| row.side.iter())
+            .flat_map(|row| row.sides.iter().flatten())
             .map(|&i| boxes[i].rx)
             .max()
             .unwrap_or(96);
@@ -170,152 +161,471 @@ impl Plan {
         let mut y = 0;
         for row in &self.rows {
             let i = row.main;
+            if let Some(band) = &self.band
+                && band.before == i
+            {
+                y += band.tracks.len() as i32 * PITCH + 24;
+            }
             let b = &mut boxes[i];
             b.x = 0;
             b.y = y + b.ry;
             let top = b.y + b.ry;
-            let mut advance = top + spacing[i].max(38);
+            let mut advance = top + spacing[i].max(38) + 36;
             if d.nodes[i].kind == "end" {
                 advance = advance.max(top + 90);
             }
-            let mut offset = top + 22;
-            for &j in &row.side {
-                let node = &mut boxes[j];
-                node.x = column;
-                node.y = offset + node.ry;
-                offset += 2 * node.ry + spacing[j].max(38);
-                if d.nodes[j].kind == "end" {
-                    offset += 44;
+            for (side, sign) in row.sides.iter().zip([row.sign, -1]) {
+                let mut offset = top + 22;
+                for &j in side {
+                    let node = &mut boxes[j];
+                    node.x = sign * column;
+                    node.y = offset + node.ry;
+                    offset += 2 * node.ry + spacing[j].max(38);
+                    if d.nodes[j].kind == "end" {
+                        offset += 44;
+                    }
+                }
+                advance = advance.max(offset + 14);
+            }
+            if row.jumps.iter().any(|&(_, exit)| exit == Exit::Down) {
+                advance = advance.max(top + spacing[i] + 46);
+            }
+            y = advance;
+        }
+    }
+}
+
+const PITCH: i32 = 18;
+struct Band {
+    before: usize,
+    // Edge -> (lane on the destination side, distance above the next gate)
+    tracks: BTreeMap<usize, (i32, i32)>,
+}
+
+#[derive(Default, Clone)]
+struct Bundle {
+    // A virtual coordinate orders entries to a diamond before its exit,
+    // then the corrections on that row. No pixel or text-width guesses.
+    taps: Vec<i32>,
+    members: Vec<(usize, usize, Exit)>,
+    fixed: i32,
+    sign: i32,
+    lane: i32,
+}
+
+impl Bundle {
+    fn start(&self) -> i32 {
+        self.taps[0]
+    }
+    fn end(&self) -> i32 {
+        self.taps[self.taps.len() - 1]
+    }
+}
+
+fn allocate(rows: &mut [Row], links: &[Link], d: &Diagram) -> (Vec<i32>, Option<Band>) {
+    let n = d.nodes.len();
+    // Leave enough virtual positions between rows for one track per edge.
+    let stride = links.len() as i32 + 4;
+    let mut rank = vec![0; n];
+    for (r, row) in rows.iter().enumerate() {
+        rank[row.main] = stride * r as i32;
+    }
+    let mut groups = BTreeMap::<(usize, i32), Bundle>::new();
+    for (r, row) in rows.iter().enumerate() {
+        let split = !row.sides[1].is_empty() || row.jumps.iter().any(|&(_, e)| e != Exit::Right);
+        for &(edge, exit) in &row.jumps {
+            let (from, to, _) = links[edge];
+            let fixed = match exit {
+                Exit::Left | Exit::Down => -1,
+                Exit::Right if split => 1,
+                Exit::Right => 0,
+            };
+            let bundle = groups.entry((to, fixed)).or_default();
+            if bundle.taps.is_empty() {
+                bundle.taps.push(rank[to]);
+            }
+            bundle
+                .taps
+                .push(rank[row.main] + if from == row.main { 1 } else { 2 });
+            bundle.fixed = fixed;
+            bundle.members.push((r, edge, exit));
+        }
+    }
+    // Merge a flexible branch with an existing forced side at that target.
+    for (to, fixed) in groups
+        .keys()
+        .copied()
+        .filter(|&(_, s)| s != 0)
+        .collect::<Vec<_>>()
+    {
+        if let Some(mut free) = groups.remove(&(to, 0)) {
+            let b = groups.get_mut(&(to, fixed)).unwrap();
+            b.members.append(&mut free.members);
+            b.taps.extend_from_slice(&free.taps[1..]);
+        }
+    }
+    let mut groups: Vec<_> = groups.into_values().collect();
+    for b in &mut groups {
+        b.taps.sort_unstable();
+    }
+    let mut best = groups.clone();
+    let initial = assign(&mut best);
+    let mut band = None;
+    // When many independent returns alternate, keeping every path on one
+    // side forces a quadratic number of crossings. Try changing sides in
+    // the busiest gap, in reverse destination order. Accept the alternative
+    // only if its actual intersection cost (including the spine) is lower.
+    if initial >= 6 && d.nodes.iter().all(|n| n.pos.is_none()) {
+        let can_split = |b: &Bundle, cut: i32| {
+            b.fixed == 0
+                && b.taps.len() == 2
+                && b.start() < cut
+                && cut <= b.end()
+                && rank[links[b.members[0].1].1] == b.start()
+        };
+        let gap = rows
+            .windows(2)
+            .filter(|w| {
+                links
+                    .iter()
+                    .any(|&(i, j, _)| i == w[0].main && j == w[1].main)
+            })
+            .map(|w| w[1].main)
+            .max_by_key(|&i| groups.iter().filter(|g| can_split(g, rank[i])).count());
+        if let Some(before) = gap {
+            let cut = rank[before];
+            let mut split = vec![];
+            groups.sort_by_key(|b| b.start());
+            for b in &mut groups {
+                if !can_split(b, cut) {
+                    continue;
+                }
+                let turn = cut - 1 - split.len() as i32;
+                split.push(Bundle {
+                    taps: vec![b.start(), turn],
+                    members: b.members.clone(),
+                    fixed: -1,
+                    ..Bundle::default()
+                });
+                b.taps[0] = turn;
+                b.fixed = 1;
+            }
+            let count = split.len();
+            if count > 0 && count < initial {
+                // The destination half is the only forced left segment
+                // of an otherwise rightward, single-return branch.
+                groups.extend(split);
+                if assign(&mut groups) + count < initial {
+                    let mut tracks = BTreeMap::new();
+                    groups.retain(|b| {
+                        if b.fixed == -1 && b.members.len() == 1 && b.members[0].2 == Exit::Right {
+                            tracks.insert(b.members[0].1, (-b.lane, 24 + (cut - b.end()) * PITCH));
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    best = groups;
+                    band = Some(Band { before, tracks });
                 }
             }
-            // Reserve room for taller multiline destination captions.
-            for &(k, exit) in &row.jumps {
-                let (from, to, text) = links[k];
-                let h = caption(&d.nodes[to]).h / 2 + 12;
-                let bottom = if d.nodes[from].kind == "decision" {
-                    top + exit.drop(&d.nodes[from], text) + 2 * h
-                } else {
-                    boxes[from].y + h
-                };
-                advance = advance.max(bottom + 24);
-            }
-            y = advance.max(offset - 14);
         }
     }
-
-    fn ports(&self, d: &Diagram, links: &[Link], boxes: &[Bounds]) -> Vec<Option<ReturnPort>> {
-        let column = self.column(d, links, boxes);
-        let right = self
-            .rows
-            .iter()
-            .flat_map(|r| r.side.iter())
-            .map(|&i| boxes[i].x + boxes[i].rx)
-            .max()
-            .unwrap_or(column + 90);
-        let mut result = vec![None; links.len()];
-        let mut badge_dy = vec![0; d.nodes.len()];
-        for row in &self.rows {
-            if row.jumps.iter().any(|&(_, exit)| exit == Exit::Left) {
-                // Keep the destination number clear of the third guard.
-                badge_dy[row.main] = -boxes[row.main].ry;
+    let mut lanes = vec![0; links.len()];
+    for b in best {
+        for (r, edge, exit) in b.members {
+            lanes[edge] = b.sign * b.lane;
+            if exit == Exit::Right {
+                rows[r].sign = b.sign;
             }
         }
-        for &(k, exit) in self.rows.iter().flat_map(|r| &r.jumps) {
-            let (i, j, text) = links[k];
-            let caption = caption(&d.nodes[j]);
-            let rx = (caption.w / 2 + 44).max(102);
-            let ry = caption.h / 2 + 12;
-            let a = boxes[i];
-            let (x, y) = if d.nodes[i].kind == "decision" {
-                let x = match exit {
-                    Exit::Down => a.x,
-                    Exit::Left => (-column - 90).min(a.x - a.rx - 200),
-                    Exit::Right => column.max(a.x + a.rx + 100),
-                };
-                (x, a.y + a.ry + exit.drop(&d.nodes[i], text) + ry)
+    }
+    (lanes, band)
+}
+
+fn assign(groups: &mut [Bundle]) -> usize {
+    groups.sort_by_key(|b| b.end() - b.start());
+    // Nest short intervals inside longer ones. The cost of the outer route
+    // is the number of its horizontal legs cutting through an inner rail.
+    let mut costs = vec![vec![]; groups.len()];
+    for (i, b) in groups.iter().enumerate() {
+        for (j, inner) in groups[..i].iter().enumerate() {
+            if b.start() > inner.end() || b.end() < inner.start() {
+                continue;
+            }
+            let cut = b
+                .taps
+                .iter()
+                .filter(|&&t| inner.start() < t && t < inner.end())
+                .count() as i32;
+            let weight = 1024 * cut + 1;
+            costs[i].push((j, weight));
+            costs[j].push((i, weight));
+        }
+    }
+    // Balance overlapping runs, then improve the whole assignment. A lane
+    // can be reused immediately after its previous interval has finished.
+    let mut order: Vec<_> = (0..groups.len()).collect();
+    order.sort_by_key(|&i| {
+        (
+            groups[i].fixed == 0,
+            -costs[i].iter().map(|p| p.1).sum::<i32>(),
+        )
+    });
+    for _ in 0..16 {
+        let mut changed = false;
+        for &i in &order {
+            let delta: i32 = costs[i].iter().map(|&(j, c)| groups[j].sign * c).sum();
+            let sign = if groups[i].fixed != 0 {
+                groups[i].fixed
+            } else if delta == 0 && groups[i].sign != 0 {
+                groups[i].sign
+            } else if delta > 0 {
+                -1
             } else {
-                let gap = Label::new(text, 102).styled(&d.nodes[i], "arrow.").w + 54;
-                (right.max(a.x + a.rx) + gap + rx, a.y)
+                1
             };
-            result[k] = Some(ReturnPort {
-                x,
-                y,
-                rx,
-                ry,
-                number: self.numbers[j].unwrap(),
-                badge_dy: badge_dy[j],
-                exit,
+            changed |= sign != groups[i].sign;
+            groups[i].sign = sign;
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut crossings = 0;
+    for (i, adjacent) in costs.iter().enumerate() {
+        let sign = groups[i].sign;
+        groups[i].lane = 1 + adjacent
+            .iter()
+            .filter(|&&(j, _)| j < i && groups[j].sign == sign)
+            .map(|&(j, _)| groups[j].lane)
+            .max()
+            .unwrap_or(0);
+        crossings += adjacent
+            .iter()
+            .filter(|&&(j, _)| j < i && groups[j].sign == sign)
+            .map(|&(_, cost)| (cost / 1024) as usize)
+            .sum::<usize>();
+    }
+    crossings
+}
+
+pub(super) struct Wire {
+    pub points: Vec<Point>,
+    pub label: Point,
+    pub chain: Option<usize>,
+    pub color: &'static str,
+}
+
+pub(super) fn wires(d: &Diagram, links: &[Link], boxes: &[Bounds]) -> Vec<Option<Wire>> {
+    let Some(plan) = Plan::new(d, links) else {
+        return vec![];
+    };
+    let mut result: Vec<Option<Wire>> = (0..links.len()).map(|_| None).collect();
+    // Leave a guard-sized gutter before the first through line on each side.
+    let mut extent = [0; 2];
+    for (i, b) in boxes.iter().enumerate() {
+        for (k, sign) in [-1, 1].into_iter().enumerate() {
+            let margin = if d.nodes[i].kind == "decision" {
+                210
+            } else {
+                40
+            };
+            extent[k] = extent[k].max(sign * b.x + b.rx + margin);
+        }
+    }
+    for (e, &(i, _, text)) in links.iter().enumerate() {
+        if plan.lanes[e] != 0 && !text.is_empty() && d.nodes[i].kind != "decision" {
+            let side = plan.lanes[e].signum();
+            let x = &mut extent[usize::from(side > 0)];
+            *x = (*x).max(side * boxes[i].x + boxes[i].rx + 156);
+        }
+    }
+    let mut used = vec![[false; 2]; d.nodes.len()];
+    for (k, &(i, j, _)) in links.iter().enumerate() {
+        if plan.chains[k].is_some() && d.nodes[i].kind == "decision" {
+            let side = if plan.lanes[k] != 0 {
+                plan.lanes[k]
+            } else {
+                boxes[j].x - boxes[i].x
+            };
+            used[i][usize::from(side > 0)] = true;
+        }
+    }
+    let mut colors = BTreeMap::new();
+    for row in &plan.rows {
+        for &(k, exit) in &row.jumps {
+            let (i, j, text) = links[k];
+            let a = boxes[i];
+            let b = boxes[j];
+            let lane = plan.lanes[k];
+            let sign = lane.signum();
+            let rail_x = |l: i32| l.signum() * (extent[usize::from(l > 0)] + PITCH * (l.abs() - 1));
+            let rail = rail_x(lane);
+            let turn = plan.band.as_ref().and_then(|band| {
+                let &(other, offset) = band.tracks.get(&k)?;
+                let next = boxes[band.before];
+                Some((rail_x(other), next.y - next.ry - offset))
             });
+            let arrival = if turn.is_some() { -sign } else { sign };
+            // A free side vertex accepts the wire directly. Otherwise
+            // join the incoming stem, then end at the exact top vertex.
+            let top = d.nodes[j].kind == "decision" && used[j][usize::from(arrival > 0)];
+            let (x, y) = if top {
+                (b.x, b.y - b.ry - 22)
+            } else {
+                (b.x + arrival * b.rx, b.y)
+            };
+            let (mut points, label) = if exit == Exit::Down {
+                let bottom = a.y + a.ry;
+                let drop = Label::new(&guard(text), 160)
+                    .styled(&d.nodes[i], "arrow.")
+                    .h
+                    + 34;
+                (
+                    vec![(a.x, bottom), (a.x, bottom + drop), (rail, bottom + drop)],
+                    (a.x, bottom + drop / 2),
+                )
+            } else {
+                let start = a.x + sign * a.rx;
+                let guard_offset = if d.nodes[i].kind == "decision" {
+                    86
+                } else {
+                    78
+                };
+                (
+                    vec![(start, a.y), (rail, a.y)],
+                    (
+                        start + sign * guard_offset.min((rail - start).abs() / 2),
+                        a.y,
+                    ),
+                )
+            };
+            if let Some((other, level)) = turn {
+                points.extend([(rail, level), (other, level), (other, y)]);
+            } else {
+                points.push((rail, y));
+            }
+            points.push((x, y));
+            if top {
+                points.push((b.x, b.y - b.ry));
+            }
+            let color = [
+                "#166687", "#975027", "#634aa6", "#10766a", "#a03f67", "#375fb1",
+            ][(lane.unsigned_abs() as usize - 1) % 6];
+            let chain = plan.chains[k].unwrap();
+            result[k] = Some(Wire {
+                points,
+                label,
+                chain: Some(chain),
+                color,
+            });
+            colors.insert(chain, color);
         }
-        result
     }
-}
-
-impl Exit {
-    fn drop(self, node: &Node, text: &str) -> i32 {
-        if self == Exit::Down {
-            Label::new(&guard(text), 160).styled(node, "arrow.").h + 34
-        } else {
-            22
-        }
-    }
-}
-
-fn caption(node: &Node) -> Label {
-    Label::new(&node.label, 210)
-}
-
-pub(super) fn ports(d: &Diagram, links: &[Link], boxes: &[Bounds]) -> Vec<Option<ReturnPort>> {
-    Plan::new(d, links).map_or_else(Vec::new, |plan| plan.ports(d, links, boxes))
-}
-
-impl ReturnPort {
-    pub(super) fn route(&self, a: Bounds, decision: bool) -> (Vec<(i32, i32)>, (i32, i32)) {
-        let (x, y) = (self.x, self.y - self.ry);
-        if self.exit == Exit::Down {
-            let start = a.y + a.ry;
-            return (vec![(x, start), (x, y)], (x, (start + y) / 2));
-        }
-        let from = if self.exit == Exit::Left {
-            a.x - a.rx
-        } else {
-            a.x + a.rx
+    for (k, &(i, j, _)) in links.iter().enumerate() {
+        let Some(chain) = plan.chains[k] else {
+            let a = boxes[i];
+            let b = boxes[j];
+            let (start, end) = (a.y + a.ry, b.y - b.ry);
+            if a.x == b.x && end > start {
+                result[k] = Some(Wire {
+                    points: vec![(a.x, start), (b.x, end)],
+                    label: (a.x, start + 30.min((end - start) / 2)),
+                    chain: None,
+                    color: "#687f93",
+                });
+            }
+            continue;
         };
-        if decision {
-            (vec![(from, a.y), (x, a.y), (x, y)], ((from + x) / 2, a.y))
+        if result[k].is_some() {
+            continue;
+        }
+        let a = boxes[i];
+        let b = boxes[j];
+        let (points, label) = if d.nodes[i].kind == "decision" {
+            let start = a.x + (b.x - a.x).signum() * a.rx;
+            (
+                vec![(start, a.y), (b.x, a.y), (b.x, b.y - b.ry)],
+                ((start + b.x) / 2, a.y),
+            )
         } else {
-            let to = x - self.rx;
-            (vec![(from, a.y), (to, a.y)], ((from + to) / 2, a.y))
+            let (start, end) = (a.y + a.ry, b.y - b.ry);
+            let mid = (start + end) / 2;
+            let mut path = vec![(a.x, start)];
+            if a.x != b.x {
+                path.extend([(a.x, mid), (b.x, mid)]);
+            }
+            path.push((b.x, end));
+            (path, (a.x, mid))
+        };
+        result[k] = Some(Wire {
+            points,
+            label,
+            chain: Some(chain),
+            color: colors.get(&chain).copied().unwrap_or("#687f93"),
+        });
+    }
+    result
+}
+
+// Draw a dot only at a shared tail. A different destination always passes
+// over the vertical wire with an insulated arc, never a junction.
+pub(super) fn crossings(canvas: &mut Canvas, wires: &[Option<Wire>], links: &[Link]) {
+    let mut joins = BTreeMap::new();
+    let mut bridges = BTreeSet::new();
+    for (i, a) in wires.iter().enumerate() {
+        let Some(a) = a else {
+            continue;
+        };
+        for (j, b) in wires.iter().enumerate() {
+            let Some(b) = b else {
+                continue;
+            };
+            if i == j {
+                continue;
+            }
+            if links[i].1 == links[j].1 && a.points.last() == b.points.last() {
+                // Two branches entering a horizontal tail from opposite
+                // directions meet at the same corner, not a strict crossing.
+                for (u, v) in a.points.windows(2).rev().zip(b.points.windows(2).rev()) {
+                    if u[0] == v[0] {
+                        continue;
+                    }
+                    if (u[0].1 == v[0].1
+                        && (u[0].0 - u[1].0).signum() != (v[0].0 - v[1].0).signum())
+                        || u[0].0 == v[0].0
+                            && (u[0].1 - u[1].1).signum() != (v[0].1 - v[1].1).signum()
+                    {
+                        joins.insert(u[1], a.color);
+                    }
+                    break;
+                }
+            }
+            for h in a.points.windows(2).filter(|h| h[0].1 == h[1].1) {
+                let y = h[0].1;
+                for v in b.points.windows(2).filter(|v| v[0].0 == v[1].0) {
+                    let x = v[0].0;
+                    if !(v[0].1.min(v[1].1) < y && y < v[0].1.max(v[1].1)) {
+                        continue;
+                    }
+                    if h[1].0 == x && links[i].1 == links[j].1 && a.points.last() == b.points.last()
+                    {
+                        joins.insert((x, y), a.color);
+                    } else if h[0].0.min(h[1].0) < x && x < h[0].0.max(h[1].0) {
+                        bridges.insert((x, y, i, a.color));
+                    }
+                }
+            }
         }
     }
-
-    pub(super) fn draw(
-        &self,
-        canvas: &mut Canvas,
-        edge: usize,
-        node: &Node,
-        target: Bounds,
-        first: bool,
-    ) {
-        let Self {
-            x,
-            y,
-            rx,
-            ry,
-            number,
-            ..
-        } = *self;
-        let id = xml(&node.id);
-        let title = xml(&node.label);
-        if first {
-            let (tx, ty) = (target.x - target.rx - 42, target.y + self.badge_dy);
-            canvas.include(tx, ty, 19, 19);
-            write!(canvas.body,r##"<g data-return-target="{id}" data-return-number="{number:02}" data-return-box="{} {} 38 38" transform="translate({tx} {ty})"><title>{number:02} · {title}</title><circle r="18" fill="#144997"/><text y="5" font-size="14" fill="#FFFFFF">{number:02}</text></g>"##,tx-19,ty-19).unwrap();
+    for ((x, y), color) in joins {
+        write!(canvas.body,r#"<circle data-flow-join="{x} {y}" cx="{x}" cy="{y}" r="4" fill="{color}" pointer-events="none"/>"#).unwrap();
+    }
+    let mut seen = BTreeSet::new();
+    for (x, y, i, color) in bridges {
+        if seen.insert((x, y)) {
+            write!(canvas.body,r##"<g data-flow-bridge="{x} {y}" data-over="{i}" transform="translate({x} {y})" pointer-events="none"><path d="M-7 0H7" stroke="#fff" stroke-width="4"/><path d="M-7 0Q0 -14 7 0" fill="none" stroke="#fff" stroke-width="6"/><path d="M-7 0Q0 -14 7 0" fill="none" stroke="{color}" stroke-width="2.2"/></g>"##).unwrap();
         }
-        let (l, t, w, h) = (x - rx, y - ry, 2 * rx, 2 * ry);
-        canvas.include(x, y, rx, ry);
-        write!(canvas.body,r##"<g data-flow-return="{id}" data-return-number="{number:02}" data-return-edge="{edge}" data-return-box="{l} {t} {w} {h}" transform="translate({x} {y})" aria-label="{number:02} · {title}"><title>{number:02} · {title}</title><rect x="-{rx}" y="-{ry}" width="{w}" height="{h}" rx="20" fill="#EDF5FF" stroke="#84A8E0" stroke-width="1.5"/><g transform="translate({} 0)"><circle r="16" fill="#144997"/><text y="5" font-size="13" fill="#FFFFFF">{number:02}</text></g><path d="M{} -5v6q0 4-4 4h-9m5 -5-5 5 5 5" fill="none" stroke="#144997" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"##,22-rx,rx-13).unwrap();
-        caption(node).draw(&mut canvas.body, 4, 0, 15, "#144997");
-        canvas.body.push_str("</g>");
     }
 }

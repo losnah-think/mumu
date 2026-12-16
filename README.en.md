@@ -12,7 +12,7 @@ MUMU is an open-source diagram editor and [agent skill](skills/mumu/SKILL.md). W
 
 In this example, Finance sends a missing receipt back for correction. The team lead reviews the resubmission. If the director asks for a budget change, the corrected request goes to Finance instead.
 
-Approvals run straight down. Rejections turn sideways, then descend to the correction. Return arrows land at separate points, even when two reviewers send a request back to the same step. The source contains no manual coordinates.
+Approval leaves the bottom vertex of the decision diamond. Rejection leaves a side vertex and leads to a correction. The return arrow enters a free side vertex or joins the incoming line just above the top vertex.
 
 [![Four approval gates with separate return paths](docs/review.svg)](https://losnah-think.github.io/mumu/?example=review)
 
@@ -20,11 +20,11 @@ Try replacing `증빙 -> 팀장` with `증빙 -> 기안` in the editor. Watch th
 
 ## What if 16 rejections lead back to one step?
 
-In [supplier settlement](https://losnah-think.github.io/mumu/?example=settlement), an incorrect tax invoice triggers a replacement invoice. All 16 corrections lead to **01 정산서 작성** (prepare the settlement statement). [Settlement source](examples/advanced/settlement.flow)
+In [supplier settlement](https://losnah-think.github.io/mumu/?example=settlement), an incorrect tax invoice triggers a replacement invoice. All 16 corrections lead to **정산서 작성** (prepare the settlement statement). [Settlement source](examples/advanced/settlement.flow)
 
-The [14-stage data center expansion review](https://losnah-think.github.io/mumu/?example=capital) has **10 different destinations**. After a power capacity rejection, revise the server count and return to **02** for team lead approval. After a cooling rejection, revise the floor plan and return to **03** for design review. [Review source](examples/advanced/capital.flow)
+The [14-stage data center expansion review](https://losnah-think.github.io/mumu/?example=capital) has **10 different destinations**. After a power capacity rejection, revise the server count and return to **사업팀장 결재** (team lead approval). After a cooling rejection, revise the floor plan and return to **시설 설계 심사** (design review). [Review source](examples/advanced/capital.flow)
 
-Click a numbered destination beside a correction, or press Tab and then Enter or Space. **이전 위치** takes you back to the same view. In SVG and draw.io, match the number to the badge beside the original step.
+**Dots mark joins. Arcs mark crossings.** Hover over a rejection line or tap it to highlight the entire route through correction and back to review. You can also select the line with Tab and press Enter or Space. Press Esc or click an empty area to clear the highlight.
 
 ## From CLI to checkout diagram
 

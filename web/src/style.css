@@ -230,10 +230,19 @@ footer .lucide { width: 14px; height: 14px }
 .drawing g[data-id] { cursor: move; outline-offset: 4px }
 .drawing g[data-id]:hover, .drawing g[aria-pressed=true], .drawing g:focus-visible { filter: drop-shadow(0 3px 6px #084cb540) }
 .drawing g[aria-pressed=true] { outline: 2px dashed var(--dx-primary) }
-.viewport:has([data-flow-return]) { overflow: clip }
-.drawing [data-flow-return] { cursor: pointer; outline-offset: 3px }
-.drawing [data-flow-return]:hover, .drawing .return-target:focus { outline: var(--dx-focus); filter: drop-shadow(0 2px 6px #084cb54d) }
-.return-back { margin-left: auto; color: var(--dx-primary) }
+.viewport:has([data-flow-route]) { overflow: clip }
+.drawing [data-wire] { cursor: pointer; -webkit-tap-highlight-color: transparent }
+.drawing .wire-rail { fill: none; pointer-events: none }
+.drawing .wire-hits { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke }
+.drawing [data-flow-route]:focus { outline: none }
+.drawing [data-flow-route]:focus-visible, .drawing path.wire-active,
+.drawing [data-flow-bridge].wire-active > path:last-of-type,
+.drawing g[data-id].wire-active > title + :is(rect, path, polygon, ellipse) {
+  stroke: var(--wire-color, #0062d9);
+  stroke-width: 4;
+}
+.drawing svg[data-theme=dark] { --wire-color: var(--dx-mint) }
+.wire-caption { color: var(--dx-primary); text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
 .inspect, .stale {
   position: absolute;
   z-index: 2;

@@ -4,7 +4,6 @@ mod containers;
 mod links;
 pub(crate) mod mermaid;
 mod returns;
-pub(crate) use returns::ReturnPort;
 mod scene;
 mod style;
 mod timed;
@@ -596,12 +595,11 @@ impl Canvas {
         let mut rail = if d.kind == Kind::Lifecycle { 86 } else { 42 };
         let activity = native && activity::enabled(d);
         self.activity = activity;
-        let ports = if activity {
-            returns::ports(d, links, &boxes)
+        let wires = if activity {
+            returns::wires(d, links, &boxes)
         } else {
             vec![]
         };
-        let mut marked = vec![false; d.nodes.len()];
         let mut captions = Vec::new();
         let threshold = style::gap(d, "ink.groupInheritance", 0) as usize;
         let mut inheritance = std::collections::BTreeMap::new();
@@ -645,9 +643,24 @@ impl Canvas {
                 }
             }
             let (start, end) = (a.y + a.ry, b.y - b.ry);
-            let port = ports.get(index).copied().flatten();
-            let (points, (x, y)) = if let Some(p) = port {
-                p.route(a, decision)
+            let wire = wires.get(index).and_then(Option::as_ref);
+            if !wires.is_empty() {
+                self.edge.linear = true;
+                write!(
+                    self.edge.attrs,
+                    r#" data-flow-route="{index}" data-flow-from="{}" data-flow-to="{}""#,
+                    xml(&edge.from),
+                    xml(&edge.to)
+                )
+                .unwrap();
+            }
+            let (points, (x, y)) = if let Some(w) = wire {
+                if let Some(chain) = w.chain {
+                    write!(self.edge.attrs, r#" data-flow-chain="{chain}""#).unwrap();
+                    self.edge.stroke.get_or_insert_with(|| w.color.into());
+                    self.edge.width.get_or_insert_with(|| "2.2".into());
+                }
+                (w.points.clone(), w.label)
             } else if i == j {
                 let x = a.x + a.rx + 44;
                 let y = a.y - a.ry - 32;
@@ -722,7 +735,7 @@ impl Canvas {
                 Bounds { x, y, rx, ry }
             });
             let (points, (x, y)) = if native
-                && port.is_none()
+                && wire.is_none()
                 && i != j
                 && (links::obstructed(&points, &boxes, i, j)
                     || links::crowded(&boxes, badge, (x, y)))
@@ -743,10 +756,6 @@ impl Canvas {
             if self.routes.is_some() {
                 continue;
             }
-            if let Some(p) = port {
-                p.draw(self, index, &d.nodes[j], b, !marked[j]);
-                marked[j] = true;
-            }
             let y = if self.reverse { -y } else { y };
             let (x, y) = if right { (y, x) } else { (x, y) };
             if matches!(d.kind, Kind::Lifecycle | Kind::Dataflow) {
@@ -754,6 +763,9 @@ impl Canvas {
             } else {
                 self.badge(text, x, y, limit, false, &d.nodes[i]);
             }
+        }
+        if self.routes.is_none() && !wires.is_empty() {
+            returns::crossings(self, &wires, links);
         }
         for (text, x, y, i) in captions {
             self.badge(text, x, y, edge_width(d.kind), false, &d.nodes[i]);
@@ -951,28 +963,21 @@ fn coordinates(b: &Bounds) -> (i32, i32, i32, i32) {
     (b.x, b.y, b.rx, b.ry)
 }
 
-pub(crate) fn return_ports(d: &Diagram) -> Vec<Option<ReturnPort>> {
+pub(crate) fn activity_routes(d: &Diagram) -> (Vec<Vec<(i32, i32)>>, bool) {
     if !activity::enabled(d) {
-        return vec![];
+        return (vec![], false);
     }
     let scene = Scene::new(d);
-    returns::ports(d, &scene.links, &scene.actual)
-}
-
-pub(crate) fn activity_routes(d: &Diagram) -> Vec<Vec<(i32, i32)>> {
-    if !activity::enabled(d) {
-        return vec![];
-    }
-    let scene = Scene::new(d);
-    if d.nodes.iter().any(|n| n.pos.is_some()) && returns::Plan::new(d, &scene.links).is_none() {
-        return vec![];
+    let dense = returns::Plan::new(d, &scene.links).is_some();
+    if d.nodes.iter().any(|n| n.pos.is_some()) && !dense {
+        return (vec![], false);
     }
     let mut canvas = Canvas {
         routes: Some(vec![vec![]; d.edges.len()]),
         ..Canvas::default()
     };
     canvas.flow(d, &scene.links, &scene.actual, false, true);
-    canvas.routes.unwrap()
+    (canvas.routes.unwrap(), dense)
 }
 
 pub(crate) fn geometry(d: &Diagram) -> Vec<(i32, i32, i32, i32)> {

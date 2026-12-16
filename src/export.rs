@@ -1,13 +1,10 @@
 //! Uncompressed editable mxGraph and drawio-skill Diagram IR v1.
 use crate::{
     Diagram, Kind, Node,
-    render::{activity_routes, geometry, group_geometry, guard, return_ports},
+    render::{activity_routes, geometry, group_geometry, guard},
 };
 use serde_json::{Value, json};
-use std::{
-    collections::{HashMap, HashSet},
-    fmt::Write,
-};
+use std::{collections::HashMap, fmt::Write};
 
 fn xml(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -231,8 +228,14 @@ pub fn drawio(d: &Diagram) -> String {
     } else {
         group_geometry(d)
     };
-    let routes = activity_routes(d);
-    let returns = return_ports(d);
+    let (routes, dense) = activity_routes(d);
+    // A sharp bend lands exactly on the shared return rail. Only crossings
+    // between separate tracks should have a visible arc.
+    let bends = if dense {
+        "rounded=0;jumpStyle=arc;jumpSize=12;"
+    } else {
+        "rounded=1;"
+    };
     let dx = 40
         - boxes
             .iter()
@@ -240,7 +243,6 @@ pub fn drawio(d: &Diagram) -> String {
             .map(|b| b.0 - b.2)
             // An outer bypass can carry a guard up to 160 px wide.
             .chain(routes.iter().flatten().map(|p| p.0 - 40))
-            .chain(returns.iter().flatten().map(|p| p.x - p.rx))
             .min()
             .unwrap_or(0);
     let dy = 40
@@ -248,14 +250,11 @@ pub fn drawio(d: &Diagram) -> String {
             .iter()
             .chain(&groups)
             .map(|b| b.1 - b.3)
-            .chain(returns.iter().flatten().map(|p| p.y - p.ry))
             .chain(routes.iter().flatten().map(|p| p.1))
             .min()
             .unwrap_or(0);
     let dx = if d.kind == Kind::Waterfall {
         dx + 300
-    } else if returns.iter().any(Option::is_some) {
-        dx + 61
     } else {
         dx
     };
@@ -310,7 +309,7 @@ pub fn drawio(d: &Diagram) -> String {
         .nodes
         .iter()
         .zip(boxes.iter().copied())
-        .map(|(n, b)| (&n.id, (n, b)))
+        .map(|(n, b)| (&n.id, (n.kind == "decision", b)))
         .collect();
     let right = matches!(d.direction.as_str(), "right" | "left");
     let mut detour = boxes
@@ -319,31 +318,14 @@ pub fn drawio(d: &Diagram) -> String {
         .max()
         .unwrap_or_default()
         + 45;
-    let mut badges = HashSet::new();
     for (i, (e, id)) in d.edges.iter().zip(edge_ids(d)).enumerate() {
         let mut points = String::new();
         let mut label_pos = String::new();
-        let (source, (ax, ay, arx, ary)) = bounds[&e.from];
-        let decision = source.kind == "decision";
-        let (destination, b) = bounds[&e.to];
-        let alias;
-        let (target, (bx, by, brx, bry)) = if let Some(p) = returns.get(i).and_then(Option::as_ref)
-        {
-            let number = p.number;
-            if badges.insert(&e.to) {
-                // A child cell moves with the actual destination in draw.io.
-                write!(out,r##"<mxCell id="mumu:destination:{to}" data-kind="mumu-destination" data-return-target="{to}" data-return-number="{number:02}" vertex="1" parent="{to}" connectable="0" value="{number:02}" style="ellipse;aspect=fixed;html=0;fillColor=#144997;strokeColor=none;fontColor=#FFFFFF;fontSize=14;fontStyle=1;"><mxGeometry x="-61" y="{}" width="38" height="38" as="geometry"/></mxCell>"##,b.3-19+p.badge_dy,to=e.to).unwrap();
-            }
-            alias = format!("mumu:return:{id}");
-            let name = xml(&destination.label);
-            write!(out,r##"<mxCell id="{alias}" data-kind="mumu-return" data-flow-return="{to}" data-return-number="{number:02}" data-return-edge="{i}" data-return-name="{name}" vertex="1" parent="1" value="↩ {number:02}  {name}" style="rounded=1;arcSize=50;html=0;whiteSpace=wrap;fillColor=#EDF5FF;strokeColor=#84A8E0;fontColor=#144997;fontSize=13;fontStyle=1;"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,p.x-p.rx+dx,p.y-p.ry+dy,2*p.rx,2*p.ry,to=e.to).unwrap();
-            (&alias, (p.x, p.y, p.rx, p.ry))
-        } else {
-            (&e.to, b)
-        };
+        let (decision, (ax, ay, arx, ary)) = bounds[&e.from];
+        let (_, (bx, by, brx, bry)) = bounds[&e.to];
         let path = routes.get(i).filter(|p| p.len() >= 2);
         let routing = if let Some(path) = path {
-            // Keep the renderer's distinct ports, including points on a diamond's slope.
+            // Keep exact diamond vertices and any offset ports on other shapes.
             let port = |p: i32, center: i32, radius: i32| {
                 let relative = f64::from(p - center + radius) / f64::from(2 * radius);
                 (relative * 100_000.).round() / 100_000.
@@ -359,21 +341,37 @@ pub fn drawio(d: &Diagram) -> String {
                 }
                 points.push_str("</Array>");
             }
-            // mxGraph measures edge labels from -1 to +1 along the full path.
-            // Center the guard on the horizontal segment before the turn.
-            if decision
-                && !e.label.is_empty()
-                && let &[(x, y), (u, v), (a, b)] = path.as_slice()
-                && y == v
-                && u == a
-                && b != v
+            // mxGraph measures labels from -1 to +1 along the full edge.
+            // Keep guards near their source, before any shared return segment.
+            let rail = dense && path.len() > 3;
+            let distance = if dense && decision && by > ay && path.iter().all(|p| p.0 == ax) {
+                Some(30.)
+            } else if rail && path[0].0 == path[1].0 {
+                Some(f64::from((path[1].1 - path[0].1).abs()) / 2.)
+            } else if (rail || decision && path.len() == 3) && path[0].1 == path[1].1 {
+                let turn = path.iter().take_while(|p| p.1 == path[0].1).last().unwrap();
+                let mut distance = f64::from((turn.0 - path[0].0).abs()) / 2.;
+                if rail {
+                    distance = distance.min(if decision { 86. } else { 78. });
+                }
+                Some(distance)
+            } else {
+                None
+            };
+            if !e.label.is_empty()
+                && let Some(distance) = distance
             {
-                let drop = (b - v).abs() as f64;
-                let offset = -drop / ((u - x).abs() as f64 + drop);
-                label_pos = format!(r#" x="{offset:.5}""#);
+                let length: i32 = path
+                    .windows(2)
+                    .map(|p| (p[0].0 - p[1].0).abs() + (p[0].1 - p[1].1).abs())
+                    .sum();
+                if 2. * distance < f64::from(length) {
+                    let offset = 2. * distance / f64::from(length) - 1.;
+                    label_pos = format!(r#" x="{offset:.5}""#);
+                }
             }
             format!(
-                "edgeStyle=none;rounded=1;exitX={sx};exitY={sy};entryX={tx};entryY={ty};exitPerimeter=0;entryPerimeter=0;"
+                "edgeStyle=none;{bends}exitX={sx};exitY={sy};entryX={tx};entryY={ty};exitPerimeter=0;entryPerimeter=0;"
             )
         } else if sequence {
             let y = (85 + 68 * i) as f64 / seq_height as f64;
@@ -450,7 +448,7 @@ pub fn drawio(d: &Diagram) -> String {
         } else {
             xml(&e.label)
         };
-        write!(out,r##"<mxCell id="{id}" data-model-id="{id}" data-kind="{}" value="{label}" edge="1" parent="1" source="{}" target="{target}" style="{routing}{arrow}html=0;strokeColor=#617991;strokeWidth=1.5;fontSize=13;labelBackgroundColor=#ffffff;"><mxGeometry relative="1"{label_pos} as="geometry">{points}</mxGeometry></mxCell>"##,e.kind,e.from).unwrap();
+        write!(out,r##"<mxCell id="{id}" data-model-id="{id}" data-kind="{}" value="{label}" edge="1" parent="1" source="{}" target="{}" style="{routing}{arrow}html=0;strokeColor=#617991;strokeWidth=1.5;fontSize=13;labelBackgroundColor=#ffffff;"><mxGeometry relative="1"{label_pos} as="geometry">{points}</mxGeometry></mxCell>"##,e.kind,e.from,e.to).unwrap();
     }
     out.push_str("</root></mxGraphModel></diagram></mxfile>");
     out

@@ -1,10 +1,13 @@
 //! Uncompressed editable mxGraph and drawio-skill Diagram IR v1.
 use crate::{
     Diagram, Kind, Node,
-    render::{activity_routes, geometry, group_geometry, guard},
+    render::{activity_routes, geometry, group_geometry, guard, return_ports},
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, fmt::Write};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Write,
+};
 
 fn xml(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -229,6 +232,7 @@ pub fn drawio(d: &Diagram) -> String {
         group_geometry(d)
     };
     let routes = activity_routes(d);
+    let returns = return_ports(d);
     let dx = 40
         - boxes
             .iter()
@@ -236,6 +240,7 @@ pub fn drawio(d: &Diagram) -> String {
             .map(|b| b.0 - b.2)
             // An outer bypass can carry a guard up to 160 px wide.
             .chain(routes.iter().flatten().map(|p| p.0 - 40))
+            .chain(returns.iter().flatten().map(|p| p.x - p.rx))
             .min()
             .unwrap_or(0);
     let dy = 40
@@ -243,11 +248,14 @@ pub fn drawio(d: &Diagram) -> String {
             .iter()
             .chain(&groups)
             .map(|b| b.1 - b.3)
+            .chain(returns.iter().flatten().map(|p| p.y - p.ry))
             .chain(routes.iter().flatten().map(|p| p.1))
             .min()
             .unwrap_or(0);
     let dx = if d.kind == Kind::Waterfall {
         dx + 300
+    } else if returns.iter().any(Option::is_some) {
+        dx + 61
     } else {
         dx
     };
@@ -302,7 +310,7 @@ pub fn drawio(d: &Diagram) -> String {
         .nodes
         .iter()
         .zip(boxes.iter().copied())
-        .map(|(n, b)| (&n.id, (n.kind == "decision", b)))
+        .map(|(n, b)| (&n.id, (n, b)))
         .collect();
     let right = matches!(d.direction.as_str(), "right" | "left");
     let mut detour = boxes
@@ -311,11 +319,28 @@ pub fn drawio(d: &Diagram) -> String {
         .max()
         .unwrap_or_default()
         + 45;
+    let mut badges = HashSet::new();
     for (i, (e, id)) in d.edges.iter().zip(edge_ids(d)).enumerate() {
         let mut points = String::new();
         let mut label_pos = String::new();
-        let (decision, (ax, ay, arx, ary)) = bounds[&e.from];
-        let (_, (bx, by, brx, bry)) = bounds[&e.to];
+        let (source, (ax, ay, arx, ary)) = bounds[&e.from];
+        let decision = source.kind == "decision";
+        let (destination, b) = bounds[&e.to];
+        let alias;
+        let (target, (bx, by, brx, bry)) = if let Some(p) = returns.get(i).and_then(Option::as_ref)
+        {
+            let number = p.number;
+            if badges.insert(&e.to) {
+                // A child cell moves with the actual destination in draw.io.
+                write!(out,r##"<mxCell id="mumu:destination:{to}" data-kind="mumu-destination" data-return-target="{to}" data-return-number="{number:02}" vertex="1" parent="{to}" connectable="0" value="{number:02}" style="ellipse;aspect=fixed;html=0;fillColor=#144997;strokeColor=none;fontColor=#FFFFFF;fontSize=14;fontStyle=1;"><mxGeometry x="-61" y="{}" width="38" height="38" as="geometry"/></mxCell>"##,b.3-19+p.badge_dy,to=e.to).unwrap();
+            }
+            alias = format!("mumu:return:{id}");
+            let name = xml(&destination.label);
+            write!(out,r##"<mxCell id="{alias}" data-kind="mumu-return" data-flow-return="{to}" data-return-number="{number:02}" data-return-edge="{i}" data-return-name="{name}" vertex="1" parent="1" value="↩ {number:02}  {name}" style="rounded=1;arcSize=50;html=0;whiteSpace=wrap;fillColor=#EDF5FF;strokeColor=#84A8E0;fontColor=#144997;fontSize=13;fontStyle=1;"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell>"##,p.x-p.rx+dx,p.y-p.ry+dy,2*p.rx,2*p.ry,to=e.to).unwrap();
+            (&alias, (p.x, p.y, p.rx, p.ry))
+        } else {
+            (&e.to, b)
+        };
         let path = routes.get(i).filter(|p| p.len() >= 2);
         let routing = if let Some(path) = path {
             // Keep the renderer's distinct ports, including points on a diamond's slope.
@@ -425,7 +450,7 @@ pub fn drawio(d: &Diagram) -> String {
         } else {
             xml(&e.label)
         };
-        write!(out,r##"<mxCell id="{id}" data-model-id="{id}" data-kind="{}" value="{label}" edge="1" parent="1" source="{}" target="{}" style="{routing}{arrow}html=0;strokeColor=#617991;strokeWidth=1.5;fontSize=13;labelBackgroundColor=#ffffff;"><mxGeometry relative="1"{label_pos} as="geometry">{points}</mxGeometry></mxCell>"##,e.kind,e.from,e.to).unwrap();
+        write!(out,r##"<mxCell id="{id}" data-model-id="{id}" data-kind="{}" value="{label}" edge="1" parent="1" source="{}" target="{target}" style="{routing}{arrow}html=0;strokeColor=#617991;strokeWidth=1.5;fontSize=13;labelBackgroundColor=#ffffff;"><mxGeometry relative="1"{label_pos} as="geometry">{points}</mxGeometry></mxCell>"##,e.kind,e.from).unwrap();
     }
     out.push_str("</root></mxGraphModel></diagram></mxfile>");
     out

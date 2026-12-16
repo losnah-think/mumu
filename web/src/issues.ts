@@ -13,7 +13,7 @@ const titles:Record<string,string>={
   branch:'분기 경로 확인',disconnected:'분리된 경로',unreachable:'도달 불가 단계',
   label_on_node:'문구·노드 겹침',label_overlap:'문구 겹침',node_overlap:'노드 겹침',
   outside_group:'구역 이탈',shared_corridor:'연결선 겹침',edge_crossing:'연결선 교차',edge_through_node:'연결선의 노드 통과',
-  edge_through_label:'연결선의 문구 통과',
+  edge_through_label:'연결선의 문구 통과',return_overlap:'복귀 표시 겹침',
 }
 export type Diagnostic = {code?:string;message:string;line:number;node?:string;from?:string;to?:string;source?:number}
 export function issueTitle(text:string,code?:string) {

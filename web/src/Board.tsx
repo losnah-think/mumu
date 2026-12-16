@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent, PointerEvent } from 'react'
+import type { FocusEvent, KeyboardEvent, PointerEvent } from 'react'
 import {
-  CircleAlert, Frame, Maximize2, Minimize2, Minus, Plus, Route, Scan, SquarePen, X,
+  CircleAlert, Frame, Maximize2, Minimize2, Minus, MoveHorizontal, Plus, Route, Scan, SquarePen, Undo2, X,
 } from 'lucide-react'
 import { autoLayout, constrain, formats, isExternal, kinds, labelFields, moveNode, report, updateLabels, updateStyle } from './flow'
 import type { Preview } from './flow'
@@ -31,6 +31,24 @@ type Drag = {
 }
 
 const initial = { x: 0, y: 0, zoom: 1 }
+
+function returnView(canvas: HTMLDivElement, target?: SVGGElement) {
+  const box = canvas.querySelector('svg')!.viewBox.baseVal
+  const { clientWidth: width, clientHeight: height } = canvas
+  if (!width || !height || !box.width || !box.height) return initial
+  // The stage scales about its center after SVG has fit the viewBox into the canvas.
+  const fit = Math.min(width / box.width, height / box.height)
+  if (!target) {
+    const scale = width / box.width
+    return { x: 0, y: (box.height * scale - height) / 2, zoom: scale / fit }
+  }
+  const scale = Math.min(1.25, width / (2 * Number(target.dataset.rx) + 48))
+  return {
+    x: (box.x + box.width / 2 - Number(target.dataset.x)) * scale,
+    y: (box.y + box.height / 2 - Number(target.dataset.y)) * scale,
+    zoom: scale / fit,
+  }
+}
 
 function NodeColors({ palette, getGroup }: { palette: string; getGroup: () => Element | undefined }) {
   const [custom, setCustom] = useState(palette)
@@ -85,6 +103,8 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
         id:f.id,label:f.value,kind:f.kind,line:r.line,hint:r.role
       })))}
   },[result,structured])
+  const numbered = !overlay && svg.includes(' data-flow-return=')
+  const [previous, setPrevious] = useState<{ view: typeof initial; pill: SVGElement; target: SVGGElement }>()
   const node = !external && !structured ? result.diagram.nodes.find(n => n.id === selected) : undefined
   const evidence = node?.source && lines[node.source - 1]
   const sequence = result.diagram?.kind === 'sequence'
@@ -108,6 +128,56 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
     keyboardNode.current = undefined
   }, [svg, selected, overlay])
 
+  useLayoutEffect(() => {
+    setView(numbered ? returnView(canvas.current!) : initial)
+  }, [numbered])
+
+  useLayoutEffect(() => {
+    setPrevious(undefined)
+    if (!numbered) return
+    for (const pill of canvas.current!.querySelectorAll<SVGElement>('[data-flow-return]')) {
+      pill.tabIndex = 0
+      pill.setAttribute('role', 'button')
+      const label = pill.querySelector('title')?.textContent ?? pill.dataset.flowReturn
+      pill.setAttribute('aria-label', label + ' 단계로 이동')
+    }
+  }, [numbered, svg])
+
+  useLayoutEffect(() => {
+    if (!previous) return
+    const { target } = previous
+    target.classList.add('return-target')
+    target.focus({ preventScroll: true })
+    setView(returnView(canvas.current!, target))
+    return () => target.classList.remove('return-target')
+  }, [previous])
+
+  function follow(pill: SVGElement) {
+    const target = canvas.current!.querySelector<SVGGElement>('g[data-id="' + CSS.escape(pill.dataset.flowReturn!) + '"]')
+    if (!target) return
+    select('')
+    setPrevious({ view, pill, target })
+  }
+
+  function reveal(event: FocusEvent<HTMLDivElement>) {
+    if (!event.target.matches(':focus-visible')) return
+    const item = event.target.getBoundingClientRect()
+    const frame = event.currentTarget.getBoundingClientRect()
+    const margin = canvas.current!.parentElement!.offsetTop + 12
+    if (item.left >= frame.left && item.right <= frame.right && item.top >= frame.top + margin && item.bottom <= frame.bottom - margin) return
+    setView(v => ({
+      ...v,
+      x: v.x + (frame.left + frame.right - item.left - item.right) / 2,
+      y: v.y + (frame.top + frame.bottom - item.top - item.bottom) / 2,
+    }))
+  }
+
+  function zoomBy(step: number) {
+    const zoom = Math.max(.5, view.zoom + step)
+    const ratio = numbered ? zoom / view.zoom : 1
+    setView({ x: view.x * ratio, y: view.y * ratio, zoom })
+  }
+
   function place(group: SVGGElement, x: number, y: number, apply: boolean) {
     if (timed) {
       if (apply) notify(limits)
@@ -129,6 +199,7 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
 
   function start(event: PointerEvent<HTMLDivElement>) {
     if (!valid || event.button !== 0 || !event.isPrimary) return
+    if (numbered && (event.target as Element).closest('[data-flow-return]')) return
     const element = (event.target as Element).closest<SVGGElement>('g[data-id]')
     const label = (event.target as Element).closest<SVGRectElement>('rect[data-label]')?.dataset.label
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -170,6 +241,11 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
 
   function keyboard(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Escape') return select('')
+    const pill = numbered && (event.target as Element).closest<SVGElement>('[data-flow-return]')
+    if (pill && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault()
+      return follow(pill)
+    }
     const group = (event.target as Element).closest<SVGGElement>('g[data-id]')
     if (!group || !valid) return
     const { id, x, y } = group.dataset
@@ -193,9 +269,21 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
       <div className="metadata"><Route />{overlay
         ? <>{structured?'Flow':formats[overlay.format]}<span className="divider" /><span className="type-name">{overlay.diagramType}</span></>
         : <>{kinds[result.diagram!.kind]}<span className="divider" />노드 {result.diagram!.nodes.length}개</>}</div>
+      {previous && <button className="tool auto return-back" onClick={() => {
+        previous.pill.focus({ preventScroll: true })
+        setView(previous.view)
+        setPrevious(undefined)
+      }}><Undo2 />이전 위치</button>}
       <button className="tool" title={full} aria-label={full} onClick={expand}>{expanded ? <Minimize2 /> : <Maximize2 />}</button>
     </div>
-    <div className="viewport" aria-label={overlay ? '그림의 문구를 선택하거나 배경을 끌어 이동하세요.' : '배경을 끌면 화면이 이동합니다. 노드는 드래그하거나 방향키로 옮기세요.'}
+    <div className="viewport" onFocus={numbered ? reveal : undefined}
+      onClick={numbered ? event => {
+        const pill = (event.target as Element).closest<SVGElement>('[data-flow-return]')
+        if (!pill) return
+        event.preventDefault()
+        follow(pill)
+      } : undefined}
+      aria-label={overlay ? '그림의 문구를 선택하거나 배경을 끌어 이동하세요.' : '배경을 끌면 화면이 이동합니다. 노드는 드래그하거나 방향키로 옮기세요.'}
       onPointerDown={start} onPointerMove={move} onPointerUp={stop} onPointerCancel={stop} onKeyDown={keyboard}>
       <div className="stage" style={{ transform: 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.zoom + ')' }}>
         {overlay ? <SourceDiagram result={overlay} selected={selected} valid={valid&&!picking} select={select} /> : drawing}
@@ -212,10 +300,11 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
         <Frame />자동 배치
       </button>}
       <div className="zoom">
-        <button title="축소" aria-label="축소" disabled={view.zoom <= .5} onClick={() => setView({ ...view, zoom: view.zoom - .25 })}><Minus /></button>
+        <button title="축소" aria-label="축소" disabled={view.zoom <= .5} onClick={() => zoomBy(-.25)}><Minus /></button>
         <button title="기본 크기" onClick={() => setView(initial)}>{Math.round(view.zoom * 100)}%</button>
-        <button title="확대" aria-label="확대" disabled={view.zoom >= 5} onClick={() => setView({ ...view, zoom: view.zoom + .25 })}><Plus /></button>
+        <button title="확대" aria-label="확대" disabled={view.zoom >= (numbered ? 32 : 5)} onClick={() => zoomBy(.25)}><Plus /></button>
         <span className="divider" />
+        {numbered && <button title="너비에 맞추기" aria-label="너비에 맞추기" onClick={() => setView(returnView(canvas.current!))}><MoveHorizontal /></button>}
         <button title="화면에 맞추기" aria-label="화면에 맞추기" onClick={() => setView(initial)}><Scan /></button>
       </div>
     </div>

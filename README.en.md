@@ -18,6 +18,14 @@ Approvals run straight down. Rejections turn sideways, then descend to the corre
 
 Try replacing `증빙 -> 팀장` with `증빙 -> 기안` in the editor. Watch the receipt correction return to the original author.
 
+## What if 16 rejections lead back to one step?
+
+In [supplier settlement](https://losnah-think.github.io/mumu/?example=settlement), an incorrect tax invoice triggers a replacement invoice. All 16 corrections lead to **01 정산서 작성** (prepare the settlement statement). [Settlement source](examples/advanced/settlement.flow)
+
+The [14-stage data center expansion review](https://losnah-think.github.io/mumu/?example=capital) has **10 different destinations**. After a power capacity rejection, revise the server count and return to **02** for team lead approval. After a cooling rejection, revise the floor plan and return to **03** for design review. [Review source](examples/advanced/capital.flow)
+
+Click a numbered destination beside a correction, or press Tab and then Enter or Space. **이전 위치** takes you back to the same view. In SVG and draw.io, match the number to the badge beside the original step.
+
 ## From CLI to checkout diagram
 
 [![Watch one order take four different paths based on inventory and payment status](docs/branches.gif)](https://losnah-think.github.io/mumu/demo/)

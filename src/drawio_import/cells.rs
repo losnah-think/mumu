@@ -18,6 +18,7 @@ struct Cell {
     edge: bool,
     from: String,
     to: String,
+    return_name: Option<String>,
     slot: Option<Slot>,
 }
 
@@ -158,6 +159,7 @@ fn cells(xml: &str, recover: bool, warnings: &mut Vec<String>) -> Result<Vec<Cel
                                 edge,
                                 from: get("source").unwrap_or_default(),
                                 to: get("target").unwrap_or_default(),
+                                return_name: get("data-return-name"),
                                 slot,
                             });
                         }
@@ -221,6 +223,73 @@ fn cells(xml: &str, recover: bool, warnings: &mut Vec<String>) -> Result<Vec<Cel
     Ok(out)
 }
 
+// A numbered return is one logical edge. Resolve only an intact exported
+// pill, its matching destination badge and the single edge still using it.
+fn resolve_returns(all: &mut Vec<Cell>, warnings: &mut Vec<String>) {
+    let helper =
+        |c: &Cell| c.id.starts_with("mumu:return:") || c.id.starts_with("mumu:destination:");
+    if !all.iter().any(helper) {
+        return;
+    }
+    let mut index = HashMap::new();
+    let mut uses = HashMap::new();
+    for (i, c) in all.iter().enumerate() {
+        index.insert(c.id.as_str(), i);
+        for key in [&c.from, &c.to, &c.parent] {
+            *uses.entry(key.as_str()).or_insert(0) += 1;
+        }
+    }
+    let mut resolved = HashSet::new();
+    let mut links = vec![];
+    for pill in all.iter() {
+        let Some(id) = pill.id.strip_prefix("mumu:return:") else {
+            continue;
+        };
+        let Some((_, to)) = id.strip_prefix("edge:").and_then(|key| key.split_once(':')) else {
+            continue;
+        };
+        let Some((to, ordinal)) = to.split_once(':') else {
+            continue;
+        };
+        if !valid_id(to) || !matches!(ordinal.parse::<usize>(), Ok(1..=512)) {
+            continue;
+        }
+        let badge_id = format!("mumu:destination:{to}");
+        let (Some(&edge), Some(&target), Some(&badge)) =
+            (index.get(id), index.get(to), index.get(badge_id.as_str()))
+        else {
+            continue;
+        };
+        let marker = &all[badge];
+        let Ok(number @ 1..=256) = marker.value.parse::<usize>() else {
+            continue;
+        };
+        let name = pill.return_name.as_ref().unwrap_or(&all[target].value);
+        if !pill.edge
+            && pill.parent == "1"
+            && !marker.edge
+            && marker.parent == to
+            && !all[target].edge
+            && all[edge].edge
+            && all[edge].to == pill.id
+            && uses.get(pill.id.as_str()) == Some(&1)
+            && !uses.contains_key(marker.id.as_str())
+            && marker.value == format!("{number:02}")
+            && pill.value == format!("↩ {number:02}  {name}")
+        {
+            resolved.extend([pill.id.clone(), badge_id]);
+            links.push((edge, to.to_owned()));
+        }
+    }
+    for (edge, target) in links {
+        all[edge].to = target;
+    }
+    all.retain(|c| !resolved.contains(&c.id));
+    if all.iter().any(helper) {
+        warnings.push("수정되거나 연결이 달라진 복귀 표시는 별도 도형으로 유지했습니다.".into());
+    }
+}
+
 fn quote(text: &str) -> String {
     serde_json::to_string(text).unwrap()
 }
@@ -271,7 +340,8 @@ pub(super) fn convert(
     xml: &str,
     recover: bool,
 ) -> Result<Vec<Option<Slot>>, String> {
-    let all = cells(xml, recover, &mut page.warnings)?;
+    let mut all = cells(xml, recover, &mut page.warnings)?;
+    resolve_returns(&mut all, &mut page.warnings);
     let mut slots = vec![];
     let edges: Vec<_> = all.iter().filter(|c| c.edge).collect();
     let connected: HashSet<_> = edges.iter().flat_map(|c| [&c.from, &c.to]).collect();

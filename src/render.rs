@@ -3,6 +3,8 @@ mod annotations;
 mod containers;
 mod links;
 pub(crate) mod mermaid;
+mod returns;
+pub(crate) use returns::ReturnPort;
 mod scene;
 mod style;
 mod timed;
@@ -331,6 +333,9 @@ fn layout(d: &Diagram, links: &[(usize, usize, &str)], boxes: &mut [Bounds], rig
         children[a].push(b);
         parents[b].push(a);
     }
+    if activity && let Some(plan) = returns::Plan::new(d, links) {
+        return plan.place(d, links, boxes, &spacing);
+    }
     if activity {
         return activity::arrange(d, links, boxes, &spacing);
     }
@@ -591,6 +596,12 @@ impl Canvas {
         let mut rail = if d.kind == Kind::Lifecycle { 86 } else { 42 };
         let activity = native && activity::enabled(d);
         self.activity = activity;
+        let ports = if activity {
+            returns::ports(d, links, &boxes)
+        } else {
+            vec![]
+        };
+        let mut marked = vec![false; d.nodes.len()];
         let mut captions = Vec::new();
         let threshold = style::gap(d, "ink.groupInheritance", 0) as usize;
         let mut inheritance = std::collections::BTreeMap::new();
@@ -634,7 +645,10 @@ impl Canvas {
                 }
             }
             let (start, end) = (a.y + a.ry, b.y - b.ry);
-            let (points, (x, y)) = if i == j {
+            let port = ports.get(index).copied().flatten();
+            let (points, (x, y)) = if let Some(p) = port {
+                p.route(a, decision)
+            } else if i == j {
                 let x = a.x + a.rx + 44;
                 let y = a.y - a.ry - 32;
                 (
@@ -708,6 +722,7 @@ impl Canvas {
                 Bounds { x, y, rx, ry }
             });
             let (points, (x, y)) = if native
+                && port.is_none()
                 && i != j
                 && (links::obstructed(&points, &boxes, i, j)
                     || links::crowded(&boxes, badge, (x, y)))
@@ -727,6 +742,10 @@ impl Canvas {
             }
             if self.routes.is_some() {
                 continue;
+            }
+            if let Some(p) = port {
+                p.draw(self, index, &d.nodes[j], b, !marked[j]);
+                marked[j] = true;
             }
             let y = if self.reverse { -y } else { y };
             let (x, y) = if right { (y, x) } else { (x, y) };
@@ -932,11 +951,22 @@ fn coordinates(b: &Bounds) -> (i32, i32, i32, i32) {
     (b.x, b.y, b.rx, b.ry)
 }
 
-pub(crate) fn activity_routes(d: &Diagram) -> Vec<Vec<(i32, i32)>> {
-    if !activity::enabled(d) || d.nodes.iter().any(|n| n.pos.is_some()) {
+pub(crate) fn return_ports(d: &Diagram) -> Vec<Option<ReturnPort>> {
+    if !activity::enabled(d) {
         return vec![];
     }
     let scene = Scene::new(d);
+    returns::ports(d, &scene.links, &scene.actual)
+}
+
+pub(crate) fn activity_routes(d: &Diagram) -> Vec<Vec<(i32, i32)>> {
+    if !activity::enabled(d) {
+        return vec![];
+    }
+    let scene = Scene::new(d);
+    if d.nodes.iter().any(|n| n.pos.is_some()) && returns::Plan::new(d, &scene.links).is_none() {
+        return vec![];
+    }
     let mut canvas = Canvas {
         routes: Some(vec![vec![]; d.edges.len()]),
         ..Canvas::default()

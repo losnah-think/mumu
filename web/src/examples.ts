@@ -1,4 +1,6 @@
 import { formatOf } from './flow'
+import settlement from '../../examples/advanced/settlement.flow?raw'
+import capital from '../../examples/advanced/capital.flow?raw'
 import review from '../../examples/advanced/review.flow?raw'
 import procurement from '../../examples/advanced/procurement.flow?raw'
 import approval from '../../examples/easy/approval.flow?raw'
@@ -43,6 +45,8 @@ import galleryRequestPuml from '../../examples/gallery/request.puml?raw'
 
 export const starters = [
   { name: '쉬운 문법 · 구매 승인', flow: easyFirstFlow },
+  { name: '실무 · 데이터센터 증설 결재 14단계', flow: capital },
+  { name: '실무 · 협력사 정산 16단계와 공통 반려처', flow: settlement },
   { name: '실무 · 지출 결재 4단계와 반려 경로', flow: review },
   { name: '실무 · 다단계 결재부터 정산까지', flow: procurement },
   { name: 'English · Purchase request', flow: approval },
@@ -87,6 +91,8 @@ export const starters = [
 
 export function initialFlow() {
   switch (new URLSearchParams(location.search).get('example')) {
+    case 'capital': return capital
+    case 'settlement': return settlement
     case 'review': return review
     case 'procurement': return procurement
     case 'approval': return approval

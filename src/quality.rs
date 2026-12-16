@@ -526,6 +526,7 @@ fn route(s: &str) -> Option<Vec<Point>> {
 struct Paths {
     lines: Vec<Vec<Point>>,
     labels: Vec<Rect>,
+    returns: Vec<(Rect, String)>,
 }
 fn paths(svg: &str) -> Option<Paths> {
     let mut reader = Reader::from_str(svg);
@@ -550,17 +551,24 @@ fn paths(svg: &str) -> Option<Paths> {
                     paths.lines.push(route(&attr("d")?)?);
                 } else if e.name().as_ref() == b"g"
                     && attr("data-id").is_none()
-                    && let Some(b) = attr("data-flow-box")
+                    && let Some(b) = attr("data-flow-box").or_else(|| attr("data-return-box"))
                 {
                     let mut parts = b.split_whitespace().map(str::parse::<f64>);
                     let l = parts.next()?.ok()?;
                     let t = parts.next()?.ok()?;
-                    paths.labels.push(Rect {
+                    let area = Rect {
                         l,
                         t,
                         r: l + parts.next()?.ok()?,
                         b: t + parts.next()?.ok()?,
-                    });
+                    };
+                    if let Some(dest) =
+                        attr("data-flow-return").or_else(|| attr("data-return-target"))
+                    {
+                        paths.returns.push((area, dest));
+                    } else {
+                        paths.labels.push(area);
+                    }
                 }
             }
             Event::End(_) => depth -= 1,
@@ -693,6 +701,30 @@ fn composition(d: &Diagram, out: &mut Vec<Value>) -> Result<(), String> {
             );
             v["relatedEdge"] = json!(j);
             out.push(v);
+        }
+    }
+    for (k, (area, dest)) in layout.returns.iter().enumerate() {
+        if (boxes
+            .iter()
+            .chain(&layout.labels)
+            .any(|b| area.overlaps(*b))
+            || layout.returns[..k].iter().any(|(b, _)| area.overlaps(*b))
+            || layout
+                .lines
+                .iter()
+                .any(|p| p.windows(2).any(|s| area.crossed(s[0], s[1]))))
+            && let Some(n) = d.nodes.iter().find(|n| n.id == *dest)
+        {
+            out.push(node(
+                issue(
+                    "warning",
+                    "return_overlap",
+                    n.line,
+                    format!("‘{}’의 복귀 표시가 다른 요소와 겹칩니다.", n.label),
+                    "복귀 표시 근처의 노드를 옮기거나 자동 배치를 적용하세요.",
+                ),
+                n,
+            ));
         }
     }
     for (k, (&b, &i)) in layout.labels.iter().zip(&labels).enumerate() {

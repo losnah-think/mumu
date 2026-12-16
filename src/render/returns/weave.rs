@@ -20,19 +20,24 @@ fn cost(rails: &[Bundle]) -> usize {
     total
 }
 
+mod slots;
+pub(super) use slots::Grid;
+use slots::Index;
+
 impl Destination {
     fn route(&self, rails: &mut Vec<Bundle>, stride: i32, pass: usize) {
         rails.retain(|b| b.target != self.target);
-        let mut sides: [Vec<&Bundle>; 2] = Default::default();
-        for b in rails.iter() {
-            sides[usize::from(b.sign > 0)].push(b);
-        }
-        let left = sides[0].len();
-        let (cost, pair, positions) = self.best_pair(&sides, false);
+        let left = rails.partition_point(|b| b.sign < 0);
+        let sides: [Vec<_>; 2] = [&rails[..left], &rails[left..]].map(|rs| rs.iter().collect());
+        let look = sides.each_ref().map(|rs| Index::new(&self.query, rs));
+        let (cost, pair, positions) = self.best_pair(false, |side, b, limit| {
+            look[side].pair(b, &sides[side], limit)
+        });
+
         // Sometimes take a tie to expose different options for neighbouring routes.
         let limit = cost + usize::from(pass.is_multiple_of(4));
         let mut insert = if limit > 1 {
-            self.switches(&sides, stride, pass, limit)
+            self.switches(&sides, stride, pass, limit, Some(&look))
         } else {
             vec![]
         };
@@ -43,6 +48,10 @@ impl Destination {
                 }
             }
         }
+        Self::insert(rails, left, insert);
+    }
+
+    fn insert(rails: &mut Vec<Bundle>, left: usize, mut insert: Vec<(Bundle, usize)>) {
         // All negatives precede the positives. Segments on the same side have
         // disjoint spans and can be inserted from the outside in.
         insert.sort_by_key(|(b, slot)| std::cmp::Reverse((b.sign, *slot)));
@@ -51,22 +60,57 @@ impl Destination {
         }
     }
 
+    // Let a return slip just before or after another turn in a shared gap.
+    fn polish(&self, rails: &mut Vec<Bundle>, stride: i32) {
+        let mut sides: [Vec<&Bundle>; 2] = Default::default();
+        let mut limit = 0;
+        for (i, b) in rails.iter().enumerate() {
+            if b.target != self.target {
+                sides[usize::from(b.sign > 0)].push(b);
+                continue;
+            }
+            limit += usize::from(b.turn > 0 && !b.taps.contains(&b.target));
+            for (j, a) in rails.iter().enumerate() {
+                if a.sign == b.sign && (a.target != b.target || j < i) {
+                    limit += if j < i { b.cuts(a) } else { a.cuts(b) };
+                }
+            }
+        }
+        if limit == 0 {
+            return;
+        }
+        let insert = self.switches(&sides, stride, 0, limit, None);
+        if insert.is_empty() {
+            return;
+        }
+        let left = sides[0].len();
+        rails.retain(|b| b.target != self.target);
+        Self::insert(rails, left, insert);
+    }
+
     fn switches(
         &self,
         sides: &[Vec<&Bundle>; 2],
         stride: i32,
         pass: usize,
         limit: usize,
+        lookup: Option<&[Index; 2]>,
     ) -> Vec<(Bundle, usize)> {
         // Sample different gaps on successive passes in very large drawings.
         let span = (self.last - self.target) / stride;
-        let samples = span.min(if pass % 4 == 3 { 56 } else { 23 });
+        let samples = span.min(if lookup.is_none() {
+            24
+        } else if pass % 4 == 3 {
+            56
+        } else {
+            23
+        });
         // A return may approach its destination from above. Try a cap over
         // the start and gaps before the destination, then move monotonically
         // toward the last source so the route cannot cross itself.
         let mut ys = vec![-1 - self.target];
         let count = self.target / stride;
-        let prefix = count.min(5);
+        let prefix = count.min(if lookup.is_none() { 9 } else { 5 });
         for i in 0..prefix {
             let gap = if count == prefix {
                 i
@@ -75,7 +119,7 @@ impl Destination {
             };
             ys.push((gap + 1) * stride - 1 - count);
         }
-        let root = ys.len();
+        let mut root = ys.len();
         ys.push(self.target);
         for i in 0..samples {
             let row = if span == samples {
@@ -87,7 +131,31 @@ impl Destination {
         }
         // Also try the opposite ordering where several routes change
         // sides in one gap. Reserve disjoint ranks for the two orders.
-        if let Some(extra) = self.early {
+        if lookup.is_none() {
+            // In the final sweeps we keep other destinations fixed.
+            // Adjacent free ranks allow a turn on either side of a busy
+            // track without sharing its horizontal segment.
+            let busy: BTreeSet<_> = sides
+                .iter()
+                .flatten()
+                .map(|b| b.turn)
+                .filter(|&v| v > 0 && v < self.last)
+                .collect();
+            if busy.len() > 128 {
+                return vec![];
+            }
+            for &v in &busy {
+                ys.extend(
+                    [v - 1, v + 1]
+                        .into_iter()
+                        .filter(|y| y % stride >= 3 && *y < self.last),
+                );
+            }
+            ys.sort_unstable();
+            ys.dedup();
+            ys.retain(|y| !busy.contains(y));
+            root = ys.partition_point(|&y| y < self.target);
+        } else if let Some(extra) = self.early {
             for rail in sides.iter().flatten() {
                 if self.target < rail.turn && rail.turn < self.last {
                     let early = (rail.turn / stride) * stride + extra;
@@ -103,19 +171,40 @@ impl Destination {
         let end = ys.len() - 1;
         // A rail separating the endpoints costs at least one crossing
         // regardless of insertion depth. Use a subset for very busy sides.
-        let mut active = vec![[0u128; 2]; ys.len() + 1];
-        for (side, list) in sides.iter().enumerate() {
-            for (k, b) in list.iter().take(128).enumerate() {
-                let from = ys.partition_point(|&y| y <= b.start());
-                let to = ys.partition_point(|&y| y < b.end());
-                active[from][side] ^= 1 << k;
-                active[to][side] ^= 1 << k;
+        let grid;
+        let local;
+        let idx = if let Some(idx) = lookup {
+            idx
+        } else {
+            let mut pts = ys.clone();
+            pts.extend(self.pins.iter().map(|p| p.0));
+            pts.sort_unstable();
+            pts.dedup();
+            grid = Grid::new(pts, stride);
+            local = sides.each_ref().map(|rs| Index::new(&grid, rs));
+            &local
+        };
+        let ends: Vec<_> = ys.iter().map(|y| idx[0].ys.at(*y)).collect();
+        let active: Vec<_> = ends
+            .iter()
+            .map(|&i| idx.each_ref().map(|t| t.active(i)))
+            .collect();
+
+        // Bound the rest of the route backwards. Count unavoidable cuts
+        // and spine changes, ignoring insertion depth and forced exits.
+        // Never prune a path that could still improve the incumbent.
+        let initial_limit = limit;
+        let mut limit = limit;
+        let mut bound_tail = vec![[0usize; 2]; ys.len()];
+        for i in (root + 1..end).rev() {
+            let mut best = [0, 1].map(|k| (active[i][k] ^ active[end][k]).count_ones() as usize);
+            for j in i + 1..end {
+                let [a, b] = bound_tail[j];
+                let [l, r] = active[j];
+                best[0] = best[0].min(1 + b + (active[i][0] ^ l).count_ones() as usize);
+                best[1] = best[1].min(1 + a + (active[i][1] ^ r).count_ones() as usize);
             }
-        }
-        for i in 1..ys.len() {
-            for side in 0..2 {
-                active[i][side] ^= active[i - 1][side];
-            }
+            bound_tail[i] = best;
         }
         // Cheapest path to a gap on each outgoing side, predecessor and slot.
         let mut states = vec![[(limit, 0, 0); 2]; ys.len()];
@@ -132,12 +221,12 @@ impl Destination {
                 if bound + usize::from(i > 0) >= limit {
                     continue;
                 }
-                let (cuts, slot) = scan.best_slot(rs);
+                let (cuts, slot) = idx[side].best(ends[i], ends[root], &scan, rs);
                 states[i][1 - side] = (cuts + usize::from(i > 0), root, slot);
             }
         }
         for i in 0..end {
-            if states[i].iter().all(|v| v.0 >= limit) {
+            if (0..2).all(|k| states[i][k].0 + bound_tail[i][k] >= limit) {
                 continue;
             }
             scan.taps.clear();
@@ -162,19 +251,26 @@ impl Destination {
                 for (side, rs) in sides.iter().enumerate() {
                     let prev = states[i][side].0 + usize::from(j < end);
                     let bound = (active[i][side] ^ active[j][side]).count_ones() as usize;
-                    if prev + bound >= states[j][1 - side].0 || forced == (2 >> side) {
+                    if prev + bound >= states[j][1 - side].0
+                        || forced == (2 >> side)
+                        || prev + bound + bound_tail[j][1 - side] >= limit
+                    {
                         continue;
                     }
-                    let (cuts, slot) = scan.best_slot(rs);
+                    let (cuts, slot) = idx[side].best(ends[i], ends[j], &scan, rs);
                     if prev + cuts < states[j][1 - side].0 {
                         states[j][1 - side] = (prev + cuts, i, slot);
+                        if j == end {
+                            // Keep a tie available for the preferred final side.
+                            limit = limit.min(prev + cuts + usize::from(side == 0));
+                        }
                     }
                 }
                 scan.taps.pop();
             }
         }
         let mut side = usize::from(states[end][1].0 < states[end][0].0);
-        if states[end][side].0 >= limit {
+        if states[end][side].0 >= initial_limit {
             return vec![];
         }
         let mut j = end;
@@ -257,7 +353,7 @@ pub(super) fn refine(
     // Bound work in the interactive editor as the number of rows grows.
     // Each sweep compares pairs of rails. Never discard the original drawing.
     let n = plan.rows.len();
-    let passes = (2_500_000 / n / n).min(224);
+    let passes = 2_500_000 / n / n;
     if passes == 0 {
         return;
     }
@@ -266,6 +362,8 @@ pub(super) fn refine(
     if price == 0 {
         return;
     }
+    // With just one crossing only a planar layout can improve the seed.
+    let passes = passes.min(if price == 1 { 8 } else { 224 });
     let stride = links.len().max(plan.rows.len()) as i32 + 4;
     let mut rank = vec![0; d.nodes.len()];
     for (i, row) in plan.rows.iter().enumerate() {
@@ -289,42 +387,73 @@ pub(super) fn refine(
         dest.pins.sort_by_key(|p| p.0);
         dest.last = dest.pins.last().unwrap().0;
         let y = 4 + dest.target / stride;
+        let mut pts = vec![-1 - dest.target, dest.target];
+        pts.extend(dest.pins.iter().map(|pin| pin.0));
+        for row in 0..(dest.last / stride) {
+            pts.push((row + 1) * stride - 1 - dest.target / stride);
+            if y < spare && row >= dest.target / stride {
+                pts.push(row * stride + y);
+            }
+        }
+        pts.sort_unstable();
+        pts.dedup();
+        dest.query = Grid::new(pts, stride);
         if y < spare {
             dest.early = Some(y);
         }
     }
     best.sort_by_key(|b| b.sign);
     add_turns(&mut order, &plan.rows, links, &rank);
-    let budget = size(d, links, boxes, wires);
+    let mut budget = size(d, links, boxes, wires);
+    let mut selected = best.clone();
     let mut accepted = price;
     let mut current = vec![];
     // Deterministic block removal lets adjacent returns trade sides together.
     // Restart from the best layout and vary both block size and traversal.
     let mut seed = 17u32;
-    for pass in 0..passes {
-        if pass.is_multiple_of(4) {
+    // Retry the best unconstrained drawing, then reroute in both directions.
+    // Freeze the accepted width and height before attempting any refinements.
+    let finish = if passes >= 8 { 5 } else { 1 };
+    for pass in 0..passes + finish {
+        if pass == passes {
+            budget = size(d, links, boxes, wires);
             current.clone_from(&best);
-        }
-        for i in 0..order.len() {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            order.swap(i, seed as usize % (1 + i));
-        }
-        if pass > 0 && pass.is_multiple_of(2) {
-            let take = order.len() * ((pass / 2) % 4 + 1) / 10;
-            current.retain(|b| !order[..take].iter().any(|d| d.target == b.target));
-        }
-        // Mirror a rotating subset before reinsertion to escape local minima.
-        // Every destination is reinserted with its port constraints below.
-        if pass.is_multiple_of(8) {
-            for b in &mut current {
-                if (b.target / stride + pass as i32 / 4) % 5 == 0 {
-                    b.sign *= -1;
-                }
+        } else if pass > passes {
+            current.clone_from(&selected);
+            match pass - passes {
+                1 => order.sort_by_key(|d| -d.target),
+                2 => order.reverse(),
+                3 => order.sort_by_key(|d| d.last),
+                _ => order.reverse(),
             }
-            current.sort_by_key(|b| b.sign);
-        }
-        for dest in &order {
-            dest.route(&mut current, stride, pass);
+            for d in &order {
+                d.polish(&mut current, stride);
+            }
+        } else {
+            if pass.is_multiple_of(4) {
+                current.clone_from(&best);
+            }
+            for i in 0..order.len() {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                order.swap(i, seed as usize % (1 + i));
+            }
+            if pass > 0 && pass.is_multiple_of(2) {
+                let take = order.len() * ((pass / 2) % 4 + 1) / 10;
+                current.retain(|b| !order[..take].iter().any(|d| d.target == b.target));
+            }
+            // Mirror a rotating subset before reinsertion to escape local minima.
+            // Every destination is reinserted with its port constraints below.
+            if pass.is_multiple_of(8) {
+                for b in &mut current {
+                    if (b.target / stride + pass as i32 / 4) % 5 == 0 {
+                        b.sign *= -1;
+                    }
+                }
+                current.sort_by_key(|b| b.sign);
+            }
+            for dest in &order {
+                dest.route(&mut current, stride, pass);
+            }
         }
         let total = cost(&current);
         if total < price {
@@ -335,14 +464,18 @@ pub(super) fn refine(
             continue;
         }
         number_lanes(&mut current, true);
+        if pass >= passes {
+            pack_rails(&mut current);
+        }
         (plan.lanes, plan.bends) = tracks(&current, &mut plan.rows, links);
         let mut candidate = boxes.to_vec();
         plan.place(d, links, &mut candidate, spacing);
         let mut paths = spine_wires(d, links, &candidate, plan);
-        for margin in [10, 8] {
+        for margin in if pass < passes { [10, 8] } else { [8, 4] } {
             compact::pack_with_margin(d, links, &mut candidate, &mut paths, margin);
             let (w, h) = size(d, links, &candidate, &paths);
             if w <= budget.0 && h <= budget.1 {
+                selected.clone_from(&current);
                 accepted = total;
                 boxes.copy_from_slice(&candidate);
                 *wires = paths;
@@ -351,6 +484,31 @@ pub(super) fn refine(
         }
         if accepted == 0 {
             break;
+        }
+    }
+}
+
+// Equal-cost overlaps can use either lane order. Number from both
+// ends and choose the narrower result independently on each side.
+fn pack_rails(groups: &mut [Bundle]) {
+    let mut reversed: Vec<_> = groups.iter().rev().cloned().collect();
+    number_lanes(&mut reversed, true);
+    for sign in [-1, 1] {
+        let width = |bs: &[Bundle]| {
+            bs.iter()
+                .filter(|b| b.sign == sign)
+                .map(|b| b.lane)
+                .max()
+                .unwrap_or(0)
+        };
+        let new = width(&reversed);
+        if new >= width(groups) {
+            continue;
+        }
+        for (b, r) in groups.iter_mut().zip(reversed.iter().rev()) {
+            if b.sign == sign {
+                b.lane = new - r.lane + 1;
+            }
         }
     }
 }

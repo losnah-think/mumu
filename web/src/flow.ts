@@ -131,11 +131,11 @@ type Wasm = {
   exchange_source: (format: string, input: string) => string
   edit_source: (flow: string, id: string, label: string) => string
 }
+const enginePath = () => new URL('wasm/flow.js', document.baseURI).href
 let wasm: Promise<Wasm> | undefined
 export async function loadEngine(): Promise<Wasm> {
   if (!wasm) {
-    const path = new URL('wasm/flow.js', document.baseURI).href
-    wasm = import(/* @vite-ignore */ path).then(async engine => {
+    wasm = import(/* @vite-ignore */ enginePath()).then(async engine => {
       await engine.default()
       return engine
     }).catch(() => {
@@ -165,13 +165,65 @@ export async function compileFormula(source: string, variables: string): Promise
   }
 }
 
+function largeFlow(flow: string) {
+  const lines = flow.split('\n')
+  if (lines.length <= 40 || !/^(?:flow|workflow)(?=[\s"])/.test(lines.find(content)?.trimStart() ?? '')) return false
+  // Count statements in both block syntaxes, skipping explicit links.
+  let count = 0
+  return lines.some(line => content(line) && !/^\s*\S+\s*->/.test(line) && ++count > 40)
+}
+
+let idleWorker: Worker | undefined
+
+function workerPreview(flow: string, previous: string, signal?: AbortSignal) {
+  let worker: Worker
+  try {
+    worker = idleWorker ?? new Worker(new URL('./flow.worker.ts', import.meta.url), { type: 'module' })
+    idleWorker = undefined
+  } catch {
+    return undefined
+  }
+  return new Promise<string | undefined>(resolve => {
+    let active = true
+    const stop = () => finish()
+    function finish(raw?: string) {
+      if (!active) return
+      active = false
+      signal?.removeEventListener('abort', stop)
+      worker.onmessage = worker.onmessageerror = worker.onerror = null
+      // Keep one warm engine. Synchronous WASM can only be interrupted by terminating its worker.
+      if (raw !== undefined && !idleWorker) idleWorker = worker
+      else worker.terminate()
+      resolve(raw)
+    }
+    worker.onmessage = ({ data }) => finish(typeof data === 'string' ? data : undefined)
+    worker.onmessageerror = stop
+    worker.onerror = event => { event.preventDefault(); stop() }
+    signal?.addEventListener('abort', stop, { once: true })
+    try {
+      worker.postMessage({ path: enginePath(), flow, previous })
+    } catch {
+      stop()
+    }
+  })
+}
+
 export async function preview(flow: string, previous?: string, signal?: AbortSignal, load = loadEngine): Promise<Preview> {
   const format = formatOf(flow)
   if (previous && formatOf(previous) !== format) throw new Problem('같은 문법의 파일을 비교해 주세요.')
-  const engine = await load()
   signal?.throwIfAborted()
-  const render = format === 'flow' ? engine.preview : engine.render_source
-  const result = JSON.parse(render(flow, previous ?? ''))
+  let raw: string | undefined
+  if (format === 'flow' && load === loadEngine && typeof Worker !== 'undefined' && typeof document !== 'undefined' && largeFlow(flow)) {
+    raw = await workerPreview(flow, previous ?? '', signal)
+    signal?.throwIfAborted()
+  }
+  if (raw === undefined) {
+    const engine = await load()
+    signal?.throwIfAborted()
+    const render = format === 'flow' ? engine.preview : engine.render_source
+    raw = render(flow, previous ?? '')
+  }
+  const result = JSON.parse(raw)
   if (result.error) throw new Problem(result.error, result.line, result.revision)
   return format === 'flow' ? result : checkExternal(format, result)
 }

@@ -273,11 +273,15 @@ impl Grid {
                     };
                 let next = 2 * u + a;
                 if g < best[next].0 {
+                    let f = g + estimate(u);
+                    if f >= bound {
+                        continue;
+                    }
                     if best[next].0 == i32::MAX {
                         touched.push(next);
                     }
                     best[next] = (g, s);
-                    open.push(Reverse((g + estimate(u), g, next)));
+                    open.push(Reverse((f, g, next)));
                 }
             }
         }
@@ -470,6 +474,10 @@ fn route(
     }
     let mut best = None;
     let mut score = (usize::MAX, i32::MAX);
+    let priorities: Vec<_> = links
+        .iter()
+        .map(|&(_, _, text)| activity::priority(text))
+        .collect();
     let reverse: Vec<_> = links
         .iter()
         .map(|&(i, j, _)| links.iter().any(|&(u, v, _)| i == v && j == u))
@@ -490,7 +498,7 @@ fn route(
             let (i, j, text) = links[k];
             let (a, b) = (boxes[i], boxes[j]);
             let len = (a.x - b.x).abs() + (a.y - b.y).abs();
-            let priority = activity::priority(text);
+            let priority = priorities[k];
             match pass {
                 0 => (i32::from(text.is_empty()), priority as i32, len),
                 1 => (i32::from(a.x != b.x), i32::from(a.y > b.y), len),
@@ -510,14 +518,17 @@ fn route(
         let mut exits = std::collections::HashMap::new();
         let mut cost = (0, 0);
         for &k in &order {
-            let (i, j, text) = links[k];
+            if cost >= score {
+                break;
+            }
+            let (i, j, _) = links[k];
             let mut from = grid.ports(
                 boxes[i],
                 degrees[i],
                 d.nodes[i].kind == "decision",
                 true,
                 labels[k],
-                activity::priority(text),
+                priorities[k],
             );
             let mut to = grid.ports(
                 boxes[j],

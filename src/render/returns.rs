@@ -572,6 +572,7 @@ struct Destination {
     options: Vec<[Bundle; 2]>,
     pins: Vec<weave::Pin>,
     early: Option<i32>,
+    query: weave::Grid,
 }
 
 impl Destination {
@@ -579,14 +580,18 @@ impl Destination {
         for list in sides.iter_mut() {
             list.retain(|b| b.target != self.target);
         }
-        let (_, pair, positions) = self.best_pair(sides, top);
+        let (_, pair, positions) = self.best_pair(top, |side, b, _| b.best_slot(&sides[side]));
         for i in 0..2 {
             if !pair[i].members.is_empty() || pair[i].turn != 0 {
                 sides[i].insert(positions[i], &pair[i]);
             }
         }
     }
-    fn best_pair(&self, sides: &[Vec<&Bundle>; 2], top: bool) -> (usize, &[Bundle; 2], [usize; 2]) {
+    fn best_pair(
+        &self,
+        top: bool,
+        mut slot: impl FnMut(usize, &Bundle, usize) -> (usize, usize),
+    ) -> (usize, &[Bundle; 2], [usize; 2]) {
         let mut price = (usize::MAX, usize::MAX);
         let mut choice = (&self.options[0], [0, 0]);
         for pair in &self.options {
@@ -595,11 +600,12 @@ impl Destination {
             if extra >= price.0 && !top {
                 continue;
             }
-            let left = pair[0].best_slot(&sides[0]);
+            let limit = price.0.saturating_add(1) - extra;
+            let left = slot(0, &pair[0], limit);
             if left.0 + extra > price.0 {
                 continue;
             }
-            let right = pair[1].best_slot(&sides[1]);
+            let right = slot(1, &pair[1], limit - left.0);
             let cost = (
                 left.0 + right.0 + extra,
                 usize::from((pair[0].turn < 0) != top),
@@ -672,6 +678,7 @@ fn destinations(rows: &[Row], links: &[Link], rank: &[i32]) -> Vec<Destination> 
                 options,
                 pins: branches,
                 early: None,
+                query: Default::default(),
             }
         })
         .collect()

@@ -62,6 +62,10 @@ pub(super) fn pack_with_margin(
     {
         return;
     }
+    // The tightest packing reduces the shape and label padding only.
+    // Wire bends still need the full clearance for the bridge arcs.
+    let wire = margin.max(8);
+    let label_pad = if margin < 8 { 8 } else { 10 };
     let (mut x, mut y) = (Axis::default(), Axis::default());
     for (node, b) in d.nodes.iter().zip(boxes.iter()) {
         x.keep(b.x, b.rx + margin + 2);
@@ -74,8 +78,8 @@ pub(super) fn pack_with_margin(
     }
     for (&(i, _, text), w) in links.iter().zip(wires.iter().flatten()) {
         for &(px, py) in &w.points {
-            x.keep(px, margin);
-            y.keep(py, margin);
+            x.keep(px, wire);
+            y.keep(py, wire);
         }
         for s in w.points.windows(2) {
             let [(a, b), (c, e)] = [s[0], s[1]];
@@ -92,7 +96,7 @@ pub(super) fn pack_with_margin(
                 Label::new(text, edge_width(d.kind))
             }
             .styled(node, "arrow.");
-            x.keep(w.label.0, label.w / 2 + 10);
+            x.keep(w.label.0, label.w / 2 + label_pad);
             y.keep(w.label.1, label.h / 2 + 5);
         }
     }

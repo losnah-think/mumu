@@ -1,0 +1,255 @@
+//! Price all possible insertion depths against a fixed, ordered side.
+//! A bit represents a rail. A column of four bits holds its tap count.
+//! For larger inputs or coincident taps, use the exact scalar scan.
+use super::Bundle;
+
+// Bit-sliced counts: each bit position is a rail, in slot order.
+#[derive(Default, Clone, Copy)]
+struct Counts([u64; 4]);
+impl Counts {
+    #[inline(always)]
+    fn add(&mut self, mut carry: u64) {
+        for plane in &mut self.0 {
+            let old = *plane;
+            *plane ^= carry;
+            carry &= old;
+        }
+    }
+    #[inline(always)]
+    fn sub(mut self, rhs: Self) -> Self {
+        let mut borrow = 0;
+        for (a, b) in self.0.iter_mut().zip(rhs.0) {
+            let diff = *a ^ b;
+            let next = (!*a & b) | (!diff & borrow);
+            *a = diff ^ borrow;
+            borrow = next;
+        }
+        self
+    }
+    #[inline(always)]
+    fn min_slot(self, outside: Self, rs: &[&Bundle], scan: &Bundle) -> (usize, usize) {
+        // Crossing this slot adds self, removes outside.
+        let mut earlier = 0u64;
+        let mut later = 0u64;
+        for (a, b) in self.0.into_iter().zip(outside.0) {
+            earlier = (earlier & !(a ^ b)) | (a & !b);
+            later = (later & !(a ^ b)) | (b & !a);
+        }
+        // Start immediately beyond the last strictly beneficial move.
+        // Rescan only where positive and negative deltas are interleaved.
+        // On ties prefer the innermost slot, just like Bundle::best_slot.
+        let hi = (64 - later.leading_zeros()) as usize;
+        let lo = earlier.trailing_zeros() as usize;
+        let before = if hi >= 64 { !0u64 } else { (1u64 << hi) - 1 };
+        let mut total = 0i32;
+        for (i, (a, b)) in self.0.into_iter().zip(outside.0).enumerate() {
+            total += (((a & before) | (b & !before)).count_ones() as i32) << i;
+        }
+        let mut best = (total as usize, hi);
+        if hi > lo {
+            let mut mask = (earlier | later) & before;
+            while mask != 0 {
+                let i = 63 - mask.leading_zeros() as usize;
+                if i < lo {
+                    break;
+                }
+                let b = rs[i];
+                total += b.cuts(scan) as i32 - scan.cuts(b) as i32;
+                mask ^= 1u64 << i;
+                if total <= best.0 as i32 {
+                    best = (total as usize, 64 - mask.leading_zeros() as usize);
+                }
+            }
+        }
+        best
+    }
+}
+#[derive(Default, Copy, Clone)]
+struct Slice {
+    active: u64,
+    count: Counts,
+}
+
+#[derive(Default)]
+pub(in super::super) struct Grid {
+    pts: Vec<i32>,
+    rows: Vec<([i32; 4], usize)>,
+    stride: i32,
+}
+impl Grid {
+    pub(super) fn new(pts: Vec<i32>, stride: i32) -> Self {
+        // Each row normally contains at most two pins and two turns.
+        // The first point is the cap above the spine. Extra turns in a
+        // busy gap are handled by the short overflow scan in at().
+        let mut rows = vec![];
+        let mut k = 1;
+        for row in 0..=pts.last().unwrap() / stride {
+            let mut local = [i32::MAX; 4];
+            let base = k;
+            while k < pts.len() && pts[k] / stride == row {
+                if k - base < local.len() {
+                    local[k - base] = pts[k];
+                }
+                k += 1;
+            }
+            rows.push((local, base));
+        }
+        Self { pts, rows, stride }
+    }
+    #[inline(always)]
+    pub(super) fn at(&self, y: i32) -> usize {
+        if y < 0 {
+            return usize::from(y > self.pts[0]);
+        }
+        if let Some(&([a, b, c, d], k)) = self.rows.get((y / self.stride) as usize) {
+            let mut pos = k
+                + usize::from(a < y)
+                + usize::from(b < y)
+                + usize::from(c < y)
+                + usize::from(d < y);
+            if d < y {
+                while pos < self.pts.len() && self.pts[pos] < y {
+                    pos += 1;
+                }
+            }
+            pos
+        } else {
+            self.pts.len()
+        }
+    }
+}
+pub(super) struct Index<'a> {
+    points: Vec<Slice>,
+    pub(super) ys: &'a Grid,
+    valid: bool,
+}
+impl<'a> Index<'a> {
+    pub(super) fn new(ys: &'a Grid, rs: &[&Bundle]) -> Self {
+        let mut points = vec![Slice::default(); ys.pts.len() + 1];
+        let mut valid = rs.len() <= 64;
+        for (k, b) in rs.iter().take(64).enumerate() {
+            let bit = 1u64 << k;
+            valid &= b.taps.len() <= 15;
+            for (i, &v) in b.taps.iter().enumerate() {
+                let j = ys.at(v);
+                let equal = ys.pts.get(j) == Some(&v);
+                valid &= !equal;
+                if i == 0 || i + 1 == b.taps.len() {
+                    points[j + usize::from(equal && i == 0)].active ^= bit;
+                }
+                // Increment i to i+1 by flipping the low bit and all carries.
+                // Prefix XOR below reconstructs counts at each query point.
+                let p = &mut points[j];
+                p.count.0[0] ^= bit;
+                if i & 1 == 1 {
+                    p.count.0[1] ^= bit;
+                }
+                if i & 3 == 3 {
+                    p.count.0[2] ^= bit;
+                }
+                if i & 7 == 7 {
+                    p.count.0[3] ^= bit;
+                }
+            }
+        }
+        let mut prev = Slice::default();
+        for p in &mut points {
+            p.active ^= prev.active;
+            for (a, b) in p.count.0.iter_mut().zip(prev.count.0) {
+                *a ^= b;
+            }
+            prev = *p;
+        }
+        Self { points, ys, valid }
+    }
+    pub(super) fn active(&self, i: usize) -> u64 {
+        self.points[i].active
+    }
+
+    #[inline]
+    pub(super) fn pair(&self, b: &Bundle, rs: &[&Bundle], limit: usize) -> (usize, usize) {
+        if b.turn == 0 && b.members.is_empty() {
+            return (0, 0);
+        }
+        let start = self.ys.at(b.start());
+        let end = self.ys.at(b.end());
+        let bound = (self.points[start].active ^ self.points[end].active).count_ones() as usize;
+        if bound >= limit && self.valid {
+            return (limit, 0);
+        }
+        self.best(start, end, b, rs)
+    }
+    #[inline]
+    pub(super) fn best(&self, a: usize, b: usize, scan: &Bundle, rs: &[&Bundle]) -> (usize, usize) {
+        if !self.valid || scan.taps.len() > 15 {
+            return scan.best_slot(rs);
+        }
+        let left = self.points[a];
+        let right = self.points[b];
+        // The candidate crosses each rail once per candidate tap in its
+        // span. In the opposite order count existing taps in the new span.
+        let mut inside = Counts([left.active ^ right.active, left.active & right.active, 0, 0]);
+        for y in &scan.taps[1..scan.taps.len() - 1] {
+            inside.add(self.points[self.ys.at(*y)].active);
+        }
+        let ret = inside.min_slot(right.count.sub(left.count), rs, scan);
+        debug_assert_eq!(ret, scan.best_slot(rs));
+        ret
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rail(taps: Vec<i32>) -> Bundle {
+        Bundle {
+            taps,
+            turn: 1,
+            ..Bundle::default()
+        }
+    }
+
+    #[test]
+    fn cached_slots_match_the_scalar_scan_including_ties_and_overflow() {
+        let grid = Grid::new(
+            std::iter::once(-7).chain((0..40).map(|i| 2 * i)).collect(),
+            16,
+        );
+        for y in -10..100 {
+            assert_eq!(grid.at(y), grid.pts.partition_point(|&v| v < y));
+        }
+        let mut rails = vec![];
+        for i in 0..=65 {
+            let refs: Vec<_> = rails.iter().collect();
+            let index = Index::new(&grid, &refs);
+            assert_eq!(index.valid, i <= 64);
+            for k in 0..20 {
+                let scan = rail((k..k + 2 + k).map(|v| 2 * v).collect());
+                let (cost, slot) = scan.best_slot(&refs);
+                assert_eq!(index.pair(&scan, &refs, cost + 1), (cost, slot));
+                assert_eq!(index.pair(&scan, &refs, cost).0, cost);
+            }
+            let mut taps: Vec<_> = (0..2 + i % 14)
+                .map(|j| 1 + 2 * ((i * 7 + j * 11) % 40))
+                .collect();
+            taps.sort_unstable();
+            rails.push(rail(taps));
+        }
+    }
+
+    #[test]
+    fn shared_coordinates_and_large_tap_counts_fall_back_without_truncation() {
+        let grid = Grid::new(vec![-1, 0, 4, 10, 30], 16);
+        let scan = rail(vec![0, 10, 30]);
+        for other in [
+            rail(vec![4, 13]),
+            rail((0..16).map(|i| 2 * i + 1).collect()),
+        ] {
+            let refs = [&other];
+            let index = Index::new(&grid, &refs);
+            assert!(!index.valid);
+            assert_eq!(index.pair(&scan, &refs, usize::MAX), scan.best_slot(&refs));
+        }
+    }
+}

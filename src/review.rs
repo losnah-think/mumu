@@ -14,6 +14,121 @@ pub struct Warning {
     pub message: String,
 }
 
+// A port may be disconnected or feed several destinations. Keep the source
+// edges intact: these logical outputs are a projection for review and display.
+#[derive(Serialize)]
+pub(crate) struct OutputPorts<'a> {
+    node: &'a str,
+    line: usize,
+    ports: Vec<Port<'a>>,
+    pub summary: String,
+}
+
+#[derive(Serialize)]
+struct Port<'a> {
+    name: String,
+    targets: Vec<&'a str>,
+}
+
+pub(crate) fn output_ports<'a>(d: &'a Diagram, n: &'a crate::Node) -> Option<OutputPorts<'a>> {
+    if d.kind != Kind::Flow || n.kind != "decision" {
+        return None;
+    }
+    let out: Vec<_> = d.edges.iter().filter(|e| e.from == n.id).collect();
+    // A number prefix is a display ordinal. A title, filename or node ID
+    // cannot establish the type of a decision.
+    let label = n.label.trim();
+    let kind = label
+        .split_once(char::is_whitespace)
+        .filter(|(prefix, _)| prefix.parse::<u32>().is_ok())
+        .map_or(label, |(_, s)| s.trim());
+    let boolean = kind.eq_ignore_ascii_case("if");
+    let switch = kind.eq_ignore_ascii_case("switch");
+    if out.is_empty() || out.iter().any(|e| e.kind != "normal") {
+        return None;
+    }
+    let count = out.len();
+    let mut groups = std::collections::BTreeMap::<u32, Vec<&str>>::new();
+    if boolean {
+        groups.insert(0, vec![]);
+        groups.insert(1, vec![]);
+    }
+    for edge in out {
+        let guard = edge.label.trim();
+        let key = if boolean {
+            match guard {
+                "true" => 0,
+                "false" => 1,
+                _ => return None,
+            }
+        } else if switch && ((count == 1 && guard.is_empty()) || guard == "fan 0") {
+            0
+        } else {
+            let index = guard.strip_prefix("out ")?;
+            let k = index.parse::<u32>().ok()?;
+            if index != k.to_string() {
+                return None;
+            }
+            k
+        };
+        let targets = groups.entry(key).or_default();
+        if targets.contains(&edge.to.as_str()) {
+            return None;
+        }
+        targets.push(&edge.to);
+    }
+    if !switch && groups.len() < 2 {
+        return None;
+    }
+    let single = switch && groups.len() == 1;
+    let mut notes = vec![];
+    let mut ports = vec![];
+    for (key, targets) in groups {
+        let name = if boolean {
+            if key == 0 {
+                "true".into()
+            } else {
+                "false".into()
+            }
+        } else {
+            format!("out {key}")
+        };
+        match targets.len() {
+            0 => notes.push(format!("{name} 미연결")),
+            1 if single => notes.push("연결 출력 1개".into()),
+            1 => (),
+            count => notes.push(format!("{name} ×{count}")),
+        }
+        ports.push(Port { name, targets });
+    }
+    if notes.is_empty() {
+        return None;
+    }
+    let summary = if notes.len() == 1 {
+        notes.pop().unwrap()
+    } else if boolean {
+        ports
+            .iter()
+            .map(|p| {
+                format!(
+                    "{} ×{}",
+                    if p.name == "true" { "T" } else { "F" },
+                    p.targets.len()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" · ")
+    } else {
+        format!("출력 {}개 분배", notes.len())
+    };
+    Some(OutputPorts {
+        node: &n.id,
+        line: n.line,
+        ports,
+        summary,
+    })
+}
+
 pub fn check(d: &Diagram) -> Vec<Warning> {
     if let Some(view) = &d.view {
         return view.warnings();
@@ -211,16 +326,33 @@ pub fn check(d: &Diagram) -> Vec<Warning> {
                 .count()
                 > 1;
         if matches!(n.kind.as_str(), "decision" | "gateway" | "inclusive") && !merge {
-            let conditions: HashSet<_> = out
-                .iter()
-                .filter(|e| e.kind != "default")
-                .map(|e| e.label.trim())
-                .collect();
-            let defaults = out.iter().filter(|e| e.kind == "default").count();
-            if out.len() < 2
+            // Validate logical outputs. Each output can feed several edges;
+            // a single connected switch output is a relay, not a second choice.
+            let outputs = output_ports(d, n);
+            let (count, conditions, defaults) = match &outputs {
+                Some(outputs) => (
+                    outputs.ports.len(),
+                    outputs
+                        .ports
+                        .iter()
+                        .map(|p| p.name.as_str())
+                        .collect::<HashSet<_>>(),
+                    0,
+                ),
+                None => (
+                    out.len(),
+                    out.iter()
+                        .filter(|e| e.kind != "default")
+                        .map(|e| e.label.trim())
+                        .collect(),
+                    out.iter().filter(|e| e.kind == "default").count(),
+                ),
+            };
+            let relay = outputs.is_some() && count == 1;
+            if (!relay && count < 2)
                 || conditions.contains("")
                 || defaults > 1
-                || conditions.len() + defaults != out.len()
+                || conditions.len() + defaults != count
             {
                 warn(
                     "branch",

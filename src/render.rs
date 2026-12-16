@@ -1,5 +1,6 @@
 mod activity;
 mod annotations;
+mod compact;
 mod containers;
 mod lanes;
 mod links;
@@ -953,7 +954,14 @@ impl Canvas {
                 ).unwrap();
             }
         }
-        label.draw(out, offset, 0, 16, text);
+        if let Some(outputs) = crate::review::output_ports(d, node) {
+            label.draw(out, offset, -9, 16, text);
+            let y = label.h / 2 + 5;
+            let note = xml(&outputs.summary);
+            write!(out, r##"<text data-flow-output="{note}" x="{offset}" y="{y}" font-size="12" fill="#805218">{note}</text>"##).unwrap();
+        } else {
+            label.draw(out, offset, 0, 16, text);
+        }
         out.push_str("</g>");
     }
 }

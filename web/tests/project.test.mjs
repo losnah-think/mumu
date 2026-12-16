@@ -197,3 +197,36 @@ test('converted pages retain a separate source link without claiming ownership o
     await assert.rejects(reopen(await encodeProject({...base, pages:[p]})), /변환본의 원본 참조 오류/)
   }
 })
+
+test('n8n projects retain only the projected Flow and never fall back to Archify recovery', async () => {
+  const workflow = {nodes:[{type:'n8n-nodes-base.code', name:'private', parameters:{code:'private'}}], connections:{}}
+  const flow = 'flow "n8n" {\n    start n1 "01 code"\n}\n'
+  for (const data of [workflow, {workflow}]) {
+    const file = new File([JSON.stringify(data)], 'private.json')
+    const project = await openFiles([file], withExchange((format, text) => {
+      assert.equal(format, 'n8n')
+      assert.deepEqual(JSON.parse(text), data)
+      return {content:flow}
+    }))
+    const saved = await encodeProject(project)
+    assert.equal(saved.includes('private'), false)
+    assert.deepEqual(project.pages[0].warnings, [])
+    assert.match(project.files[0].notice, /n8n/)
+    assert.equal((await reopen(saved)).pages[0].flow, flow)
+    await assert.rejects(openFiles([file], withExchange(format => {
+      assert.equal(format, 'n8n')
+      return {error:'unsupported'}
+    })), /unsupported/)
+  }
+})
+
+test('Archify candidates may also contain nodes and connections', async () => {
+  const archify = {diagram_type:'architecture', components:[], nodes:[], connections:{}}
+  const file = new File([JSON.stringify(archify)], 'model.json')
+  const result = await openFiles([file], withExchange(format => {
+    assert.equal(format, 'archify')
+    return [page('model')]
+  }))
+  assert.equal(result.files[0].name, 'model.json')
+  assert.equal(result.files[0].text, JSON.stringify(archify))
+})

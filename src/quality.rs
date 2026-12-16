@@ -220,13 +220,22 @@ fn run(d: &Diagram, profile: &str, lines: Option<&[String]>) -> Result<Value, St
     let count_level = |level: &str| out.iter().filter(|item| item["severity"] == level).count();
     let errors = count_level("error");
     let warnings = count_level("warning");
-    Ok(json!({
+    let mut report = json!({
         "profile":profile,"passed":errors==0&&(profile=="standard"||warnings==0),
         "errors":errors,"warnings":warnings,"recommendations":count_level("recommendation"),
         "coverage":{"nodes":d.nodes.len(),"edges":d.edges.len(),"components":count,"owners":owners,
             "sources":sources,"verified":lines.map(|_|verified),"geometryChecked":structurally_valid,"bridges":marks.0,"junctions":marks.1},
         "diagnostics":out
-    }))
+    });
+    let ports: Vec<_> = d
+        .nodes
+        .iter()
+        .filter_map(|n| crate::review::output_ports(d, n))
+        .collect();
+    if !ports.is_empty() {
+        report["outputPorts"] = json!(ports);
+    }
+    Ok(report)
 }
 
 fn time_matches(n: &Node, text: &str) -> bool {

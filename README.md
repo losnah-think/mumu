@@ -28,6 +28,17 @@ mumu compile examples/formulas/purchase.mumu --vars examples/formulas/inputs.jso
 mumu render purchase.flow -o purchase.svg
 ```
 
+## n8n에서 내보낸 JSON을 바로 열기
+
+[편집기](https://losnah-think.github.io/mumu/)에서 **열기**를 누르고 [예제 JSON](examples/advanced/output-ports.json)을 선택하세요. `02 if`의 `T ×2 · F ×0`은 참일 때 두 업무가 실행되고 거짓일 때 연결된 업무가 없다는 뜻입니다. **품질 검사 → 분기별 연결 확인**에서 출력별 목적지를 볼 수 있습니다.
+
+```sh
+mumu audit examples/advanced/output-ports.json showcase
+mumu render examples/advanced/output-ports.json -o outputs.svg
+```
+
+[지원 범위와 Flow 변환 방법](docs/quality.md#n8n-파일에서-분기-확인하기)
+
 ## 네 번의 결재에서 반려되면 어디로 돌아갈까요?
 
 [지출 결재 예제 열기](https://losnah-think.github.io/mumu/?example=review) · [편집 원본](examples/advanced/review.flow)

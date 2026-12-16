@@ -1,0 +1,19 @@
+{
+  "nodes": [
+    { "name": "Incoming", "type": "n8n-nodes-base.webhook" },
+    { "name": "Accepted", "type": "n8n-nodes-base.if" },
+    { "name": "Notify", "type": "n8n-nodes-base.sendEmail" },
+    { "name": "Record", "type": "n8n-nodes-base.googleSheets" },
+    { "name": "Route", "type": "n8n-nodes-base.switch" },
+    { "name": "Finish", "type": "n8n-nodes-base.noOp" }
+  ],
+  "connections": {
+    "Incoming": { "main": [[{ "node": "Accepted", "type": "main", "index": 0 }]] },
+    "Accepted": { "main": [[
+      { "node": "Notify", "type": "main", "index": 0 },
+      { "node": "Record", "type": "main", "index": 0 }
+    ], []] },
+    "Record": { "main": [[{ "node": "Route", "type": "main", "index": 0 }]] },
+    "Route": { "main": [[{ "node": "Finish", "type": "main", "index": 0 }]] }
+  }
+}

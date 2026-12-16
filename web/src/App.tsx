@@ -234,6 +234,7 @@ function App() {
     setSaved(page.flow)
     setBook({ pages: items, index, changed })
     if (page.warnings.length) notify(issueTitle(page.warnings[0]))
+    else if (originals !== files && file?.notice) notify(file.notice)
   }
 
   async function openDocuments(list: File[]) {
@@ -594,7 +595,7 @@ function App() {
         check={auditDiagram} jump={line => { openPanel(null); jump(line) }} />}
       {panel === 'help' && <>
         <p><a href="https://github.com/losnah-think/mumu#codex" target="_blank" rel="noopener noreferrer">Codex · Claude Code 스킬</a> · <a href="https://github.com/losnah-think/mumu/blob/main/README.en.md" target="_blank" rel="noopener noreferrer">English guide</a></p>
-        <p>파일 열기에서 Archify 다이어그램 JSON과 draw.io 파일(.drawio, .drawio.svg, .xml)을 불러올 수 있습니다. 교환 파일은 UTF-8로 최대 8 MiB입니다. 변환 후 원본과 대조하세요.</p>
+        <p>파일 열기에서 n8n 워크플로 JSON, Archify 다이어그램 JSON, draw.io 파일(.drawio, .drawio.svg, .xml)을 불러올 수 있습니다. n8n은 단계 유형과 main 연결을 읽습니다. 분기별 목적지는 품질 검사에서 확인하세요. 교환 파일은 UTF-8로 최대 8 MiB입니다. 변환 후 원본과 대조하세요.</p>
         <p>Flow에서 페이지 관리로 추가·복제·이름 변경·삭제가 가능합니다. 내보내기의 탐색형 뷰어는 인터넷 없이 열립니다. 편집용 파일에는 문법과 주석, HTML에는 구조와 근거 정보가 포함되니 공유 전에 확인하세요.</p>
         <p><b>Flow로 시작하기</b> · 첫 줄에 <code>flow 구매 승인:</code>을 쓰고 Enter를 누르세요. 한 줄에 업무를 하나씩 쓰면 순서대로 연결됩니다. 빈 줄에서 Backspace를 누르면 한 단계 내어씁니다.</p>
         <p><code>if 승인 여부:</code>와 <code>else:</code>로 분기하고 <code>while 보완 필요?:</code>로 반복하세요. 조건 아래 업무는 한 단계 더 들여씁니다. <code>end 완료</code>로 끝난 경로는 다음 단계와 연결되지 않습니다.</p>

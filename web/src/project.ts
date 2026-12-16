@@ -6,7 +6,7 @@ import {issueDetail,issueTitle} from './issues.ts'
 import type {Diagnostic} from './issues.ts'
 
 export type InputFile = { name: string; text: string }
-export type Original = InputFile & { baseline: Page[]; recovered?:boolean }
+export type Original = InputFile & { baseline: Page[]; recovered?:boolean; notice?: string }
 type Project = { files: Original[]; pages: Page[]; index: number }
 const bytes = (s: string) => new TextEncoder().encode(s)
 const maxFile = 8 * 1024 * 1024
@@ -25,6 +25,24 @@ async function decode(file: File) {
   catch { throw new Problem('UTF-8 인코딩 오류') }
 }
 
+// Recognize direct and wrapped n8n exports before Archify recovery can
+// retain the supplied JSON. A project stores only the local Flow projection.
+function isN8n(text: string) {
+  try {
+    const parsed = JSON.parse(text)
+    const candidates = Array.isArray(parsed) ? parsed : [parsed, parsed?.workflow]
+    return candidates.some(data => {
+      if (!Array.isArray(data?.nodes)) return false
+      if (data.nodes.some((n: unknown) => typeof n === 'object' && n && 'type' in n &&
+        typeof n.type === 'string' && /^(?:@n8n\/|n8n-nodes-)/.test(n.type))) return true
+      return !data.diagram_type && data.connections && typeof data.connections === 'object' && !Array.isArray(data.connections)
+    })
+  } catch {
+    // Broken exports must also stay out of Archify recovery and project storage.
+    return text.includes('n8n-nodes-base.')
+  }
+}
+
 async function original(input: InputFile, load = loadEngine): Promise<Original> {
   const {name,text} = input
   if (typeof name !== 'string' || !name || /[\\/\p{Cc}]/u.test(name) || typeof text !== 'string' || bytes(text).length > maxFile) {
@@ -34,6 +52,14 @@ async function original(input: InputFile, load = loadEngine): Promise<Original> 
   const title=name.replace(/\.[^.]+$/,'').trim() || name
   const declared=isXml(name)||/\.svg$/i.test(name) ? 'pages' : isArchify(name)?'archify':'text'
   const start=text.trimStart()
+  if ((start.startsWith('{') || start.startsWith('[')) && isN8n(start)) {
+    const { content } = await exchange<{ content: string }>('n8n', text, load)
+    if (!content?.trim()) throw new Problem('n8n 단계를 읽을 수 없습니다.')
+    return {
+      name: 'n8n.flow', text: content, baseline: [{ name: 'n8n', flow: content, warnings: [] }],
+      notice: 'n8n의 단계 유형과 main 연결을 가져왔습니다. 원본 JSON과 설정은 저장하지 않습니다.',
+    }
+  }
   const detected=/^<(?:\?xml|svg|mxfile|mxGraphModel|root|mxCell|object|UserObject|diagram)\b/i.test(start) ? 'pages' :
     start.startsWith('{') ? 'archify' :
     /^(?:@start\w+|flowchart|graph|sequenceDiagram|flow|mindmap|sequence|workflow)\b/.test(start) ? 'text' : declared

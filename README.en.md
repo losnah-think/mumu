@@ -6,6 +6,10 @@
 
 MUMU is an open-source diagram editor and [agent skill](skills/mumu/SKILL.md). Write a workflow one step per line. Rename a step on the canvas and the corresponding line changes in the source. The browser and CLI share a Rust engine for rendering and checking paths.
 
+## Open an n8n workflow
+
+Open the [example JSON](examples/advanced/output-ports.json) in [MUMU](https://losnah-think.github.io/mumu/) or run `mumu audit examples/advanced/output-ports.json showcase`. The IF label `T ×2 · F ×0` means two destinations on true and none on false. Expand **품질 검사 → 분기별 연결 확인** to inspect the destination IDs. MUMU imports node types and main connections locally, excluding credentials, code and settings. [Import limits and conversion instructions in Korean](docs/quality.md#n8n-파일에서-분기-확인하기).
+
 ## Try the interactive syntax guide
 
 Open [the formula example](https://losnah-think.github.io/mumu/?guide=formula) and enter `80000` in the amount field (금액). The reviewer changes from team lead to staff. `IF` selects a label, while `=분기` draws both routes. **그림 보기** shows the diagram. Save the template with **.mumu 저장** before applying the generated Flow to a new page with **새 페이지에 적용**.

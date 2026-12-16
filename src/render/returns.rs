@@ -71,12 +71,19 @@ pub(super) fn layout(
         if spine.is_some() {
             activity::arrange(d, links, &mut candidate, spacing);
         }
-        if let Some(wires) = lanes::plan(d, links, &mut candidate, limit) {
+        if let Some(mut wires) = lanes::plan(d, links, &mut candidate, limit) {
             boxes.copy_from_slice(&candidate);
+            compact::pack(d, links, boxes, &mut wires);
             return Some(Routing::Network(wires));
         }
     }
-    spine.map(Routing::Spine)
+    let plan = spine?;
+    if movable && plan.rows.len() > 3 {
+        let mut wires = spine_wires(d, links, boxes, &plan);
+        compact::pack(d, links, boxes, &mut wires);
+        return Some(Routing::Network(wires));
+    }
+    Some(Routing::Spine(plan))
 }
 
 pub(super) struct Plan {
@@ -98,11 +105,8 @@ impl Plan {
         plan.place(d, links, boxes, spacing);
         // A saved position may be from before review pairs moved beside their
         // gates. Keep the layout closest to the pins, then apply the pins in Scene.
-        if d.nodes.iter().any(|n| n.pos.is_some())
-            && let Some(old) = Self::new(d, links, false)
-        {
+        if d.nodes.iter().any(|n| n.pos.is_some()) {
             let mut legacy = boxes.to_vec();
-            old.place(d, links, &mut legacy, spacing);
             let distance = |bs: &[Bounds]| {
                 d.nodes
                     .iter()
@@ -113,6 +117,20 @@ impl Plan {
                     })
                     .sum::<u64>()
             };
+            // A pin may have been saved on the compact automatic drawing.
+            // Compare all layout generations before rerouting around moved nodes.
+            if plan.rows.len() > 3 && links.iter().all(|(i, j, _)| i != j) {
+                let mut wires = spine_wires(d, links, boxes, &plan);
+                let mut packed = boxes.to_vec();
+                compact::pack(d, links, &mut packed, &mut wires);
+                if distance(&packed) < distance(boxes) {
+                    boxes.copy_from_slice(&packed);
+                }
+            }
+            let Some(old) = Self::new(d, links, false) else {
+                return Some(plan);
+            };
+            old.place(d, links, &mut legacy, spacing);
             if distance(&legacy) < distance(boxes) {
                 boxes.copy_from_slice(&legacy);
                 return Some(old);

@@ -5,6 +5,7 @@ import {issueDetail} from './issues'
 export type Profile = 'standard' | 'showcase'
 export type Audit = {
   profile: Profile; passed: boolean; errors: number; warnings: number; recommendations: number
+  outputPorts?: { node: string; line: number; summary: string; ports: { name: string; targets: string[] }[] }[]
   diagnostics: { code?: string; severity: 'warning' | 'error' | 'recommendation'; line: number; message: string; fix: string }[]
   coverage: { sources: number; owners: number; nodes: number; components: number; verified?: number | null }
 }
@@ -26,6 +27,14 @@ export function Quality({ audit, check, jump, title, busy }: {
       <small>노드 {nodes} · 연결된 묶음 {components} · 담당 지정 {owners} · 근거 지정 {sources}
         {verified != null ? ' · 원문 일치 ' + verified : ' · 원문 대조 생략'}</small>
     </div>
+    {!!audit.outputPorts?.length && <details>
+      <summary>분기별 연결 확인 · {audit.outputPorts.length}곳</summary>
+      <div className="feature-items">{audit.outputPorts.map(({node, line, summary, ports}) =>
+        <button key={node} onClick={() => jump(line)}>
+          <small>{node} · {line}행 · {summary}</small>
+          {ports.map(port => <b key={port.name}>{port.name} → {port.targets.join(', ') || '미연결'}</b>)}
+        </button>)}</div>
+    </details>}
     {!!audit.diagnostics.length && <div className="feature-items">{audit.diagnostics.map((d,i)=>
       <button key={i} onClick={() => jump(d.line || 1)}>
         <small className={d.severity === 'error' ? 'error' : ''}>

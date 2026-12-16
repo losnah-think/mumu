@@ -10,8 +10,8 @@ mod studio;
 
 const HELP: &str = "MUMU
   mumu compile <파일.mumu> [--vars 입력.json] [-o 결과.flow]
-  mumu render <파일.flow|mmd|puml> [-o 그림.svg]
-  mumu inspect <파일.flow|mmd|puml> [-o 구조.json]
+  mumu render <파일.flow|mmd|puml|n8n.json> [-o 그림.svg]
+  mumu inspect <파일.flow|mmd|puml|n8n.json> [-o 구조.json]
   mumu edit <파일.mmd|puml|구조.flow> <inspect의 편집 ID> <새 값> [-o 결과.mmd|puml|flow]
   mumu drawio <파일.flow> [-o 편집용.drawio]
   mumu drawio-svg <파일.flow> [-o 편집용.drawio.svg]
@@ -20,6 +20,7 @@ const HELP: &str = "MUMU
   mumu book <파일.flow> ... [-o 여러페이지.drawio]
   mumu to-flow <원본.mmd|puml> [-o 결과.flow]
   mumu view-source <구조.flow> [-o 복원.mmd|puml]
+  mumu from-n8n <파일.json|-> [-o 결과.flow]
   mumu from-archify <후보.json> [-o 결과.flow]
   mumu to-archify <파일.flow> [-o 후보.json]
   mumu update-archify <후보.json> <수정.flow> [-o 수정.json]
@@ -27,10 +28,10 @@ const HELP: &str = "MUMU
   mumu mermaid 입력.mmd [-o 출력.drawio]
   mumu plantuml 입력.puml [-o 출력.drawio]
     Rust가 읽은 그래프를 편집용 도형으로 변환합니다. 배치와 일부 표기는 달라질 수 있습니다.
-  mumu check <파일.flow|mmd|puml>
+  mumu check <파일.flow|mmd|puml|n8n.json>
   mumu diff <이전 파일> <현재 파일>
   mumu viewer <파일.flow> [-o 탐색.html]
-  mumu audit <파일.flow> [standard|showcase] [-o 품질.json]
+  mumu audit <파일.flow|n8n.json> [standard|showcase] [-o 품질.json]
   mumu report <파일.flow> [-o 보고서.html]
 기본 출력은 표준 출력입니다. -o는 새 파일만 만듭니다.";
 
@@ -74,8 +75,29 @@ fn original_svg(text: &str) -> Result<String> {
     Ok(output.svg)
 }
 
+fn n8n_text(path: &str) -> Result<String> {
+    let input = if path == "-" {
+        let mut text = String::new();
+        std::io::stdin()
+            .take(drawio_import::MAX_BYTES as u64 + 1)
+            .read_to_string(&mut text)?;
+        text
+    } else {
+        exchange_input(path)?
+    };
+    Ok(flow_intelligence::n8n::import(&input)?)
+}
+
+fn diagram_text(path: &str) -> Result<String> {
+    if path.to_ascii_lowercase().ends_with(".json") {
+        n8n_text(path)
+    } else {
+        source_text(path)
+    }
+}
+
 fn diagram(path: &str) -> Result<flow_intelligence::Diagram> {
-    Ok(parse(std::str::from_utf8(&read(path, 256 * 1024)?)?)?)
+    Ok(parse(&diagram_text(path)?)?)
 }
 
 fn report(d: &flow_intelligence::Diagram) -> String {
@@ -173,6 +195,7 @@ fn run() -> Result<()> {
             .source()
             .to_owned(),
         ["to-flow", path] => page_text(flow_intelligence::foreign::to_flow(&source_text(path)?)?)?,
+        ["from-n8n", path] => n8n_text(path)?,
         ["from-archify", path] => {
             let p = archify::import(&exchange_input(path)?)?;
             page_text(p)?
@@ -197,7 +220,7 @@ fn run() -> Result<()> {
             page_text(p)?
         }
         [cmd @ ("render" | "check" | "inspect"), path] => {
-            let text = source_text(path)?;
+            let text = diagram_text(path)?;
             if *cmd == "inspect" {
                 serde_json::to_string_pretty(&source::inspect(&text)?)?
             } else if source::format(&text) == "flow" {
@@ -246,6 +269,7 @@ fn run() -> Result<()> {
                 | &"to-flow"
                 | &"view-source"
                 | &"from-drawio"
+                | &"from-n8n"
                 | &"from-archify"
                 | &"update-archify"
         )

@@ -8,6 +8,7 @@ license: MIT
 
 ## 목적에 맞게 시작하기
 
+- **n8n 워크플로 JSON**은 원본 그대로 `mumu audit workflow.json showcase`와 `mumu render workflow.json -o workflow.svg`로 검사한다. 편집용은 `mumu from-n8n workflow.json -o workflow.flow`로 만든다. `outputPorts`의 미연결 출력과 분배 목적지를 확인하고, 빈 경로에 임의의 종료점을 추가하지 않는다. 단계 유형과 main 연결만 가져온다는 점을 안내한다.
 - **JavaScript 객체나 JSON 양식**은 [객체 작성법](https://github.com/losnah-think/mumu/blob/main/docs/javascript.md)에 따라 `title`, `inputs`, `vars`, `steps`를 사용한다. `branches`로 분기하고 `next`로 복귀 단계를 지정한다. 객체는 `.mumu`로 저장하고 같은 `compile` 명령으로 검증한다.
 - **반복해서 쓰는 결재 양식**이나 `.mumu` 요청은 [한글과 함수 문법](https://github.com/losnah-think/mumu/blob/main/docs/formulas.md)을 따른다. 예를 들어 `=입력("금액",1200000)`과 `=단계(IF(금액>=1000000,"팀장 검토","담당자 검토"))`를 쓴다. 두 조건선을 모두 표시할 때는 `=분기`를 사용한다. `mumu compile 양식.mumu --vars 입력.json -o 결과.flow`로 변환한 뒤 결과를 검사하고 렌더링한다. 외부 값이 없으면 `--vars 입력.json`을 생략한다. 원문과 결과를 구분하고 외부 값 파일은 요청 없이 배포하지 않는다.
 - **기존 그림 수정**은 원래 언어와 확장자를 유지한다. Mermaid, PlantUML, draw.io의 편집과 변환은 [파일 교환](references/exchange.md)을 따른다.

@@ -1,7 +1,7 @@
 //! Uncompressed editable mxGraph and drawio-skill Diagram IR v1.
 use crate::{
     Diagram, Kind, Node,
-    render::{geometry, group_geometry},
+    render::{activity_routes, geometry, group_geometry, guard},
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, fmt::Write};
@@ -223,12 +223,19 @@ pub fn drawio(d: &Diagram) -> String {
             b.3 = 27;
         }
     }
-    let groups = group_geometry(d);
+    let groups = if d.groups.is_empty() {
+        vec![]
+    } else {
+        group_geometry(d)
+    };
+    let routes = activity_routes(d);
     let dx = 40
         - boxes
             .iter()
             .chain(&groups)
             .map(|b| b.0 - b.2)
+            // An outer bypass can carry a guard up to 160 px wide.
+            .chain(routes.iter().flatten().map(|p| p.0 - 40))
             .min()
             .unwrap_or(0);
     let dy = 40
@@ -236,6 +243,7 @@ pub fn drawio(d: &Diagram) -> String {
             .iter()
             .chain(&groups)
             .map(|b| b.1 - b.3)
+            .chain(routes.iter().flatten().map(|p| p.1))
             .min()
             .unwrap_or(0);
     let dx = if d.kind == Kind::Waterfall {
@@ -293,8 +301,8 @@ pub fn drawio(d: &Diagram) -> String {
     let bounds: HashMap<_, _> = d
         .nodes
         .iter()
-        .map(|n| &n.id)
         .zip(boxes.iter().copied())
+        .map(|(n, b)| (&n.id, (n.kind == "decision", b)))
         .collect();
     let right = matches!(d.direction.as_str(), "right" | "left");
     let mut detour = boxes
@@ -305,9 +313,44 @@ pub fn drawio(d: &Diagram) -> String {
         + 45;
     for (i, (e, id)) in d.edges.iter().zip(edge_ids(d)).enumerate() {
         let mut points = String::new();
-        let (ax, ay, arx, ary) = bounds[&e.from];
-        let (bx, by, brx, bry) = bounds[&e.to];
-        let routing = if sequence {
+        let mut label_pos = String::new();
+        let (decision, (ax, ay, arx, ary)) = bounds[&e.from];
+        let (_, (bx, by, brx, bry)) = bounds[&e.to];
+        let path = routes.get(i).filter(|p| p.len() >= 2);
+        let routing = if let Some(path) = path {
+            // Keep the renderer's distinct ports, including points on a diamond's slope.
+            let port = |p: i32, center: i32, radius: i32| {
+                let relative = f64::from(p - center + radius) / f64::from(2 * radius);
+                (relative * 100_000.).round() / 100_000.
+            };
+            let (x, y) = path[0];
+            let (sx, sy) = (port(x, ax, arx), port(y, ay, ary));
+            let (x, y) = path[path.len() - 1];
+            let (tx, ty) = (port(x, bx, brx), port(y, by, bry));
+            if path.len() > 2 {
+                points.push_str(r#"<Array as="points">"#);
+                for (x, y) in &path[1..path.len() - 1] {
+                    write!(points, r#"<mxPoint x="{}" y="{}"/>"#, x + dx, y + dy).unwrap();
+                }
+                points.push_str("</Array>");
+            }
+            // mxGraph measures edge labels from -1 to +1 along the full path.
+            // Center the guard on the horizontal segment before the turn.
+            if decision
+                && !e.label.is_empty()
+                && let &[(x, y), (u, v), (a, b)] = path.as_slice()
+                && y == v
+                && u == a
+                && b != v
+            {
+                let drop = (b - v).abs() as f64;
+                let offset = -drop / ((u - x).abs() as f64 + drop);
+                label_pos = format!(r#" x="{offset:.5}""#);
+            }
+            format!(
+                "edgeStyle=none;rounded=1;exitX={sx};exitY={sy};entryX={tx};entryY={ty};exitPerimeter=0;entryPerimeter=0;"
+            )
+        } else if sequence {
             let y = (85 + 68 * i) as f64 / seq_height as f64;
             let end = if e.from == e.to {
                 y + 28.0 / seq_height as f64
@@ -377,7 +420,12 @@ pub fn drawio(d: &Diagram) -> String {
         } else {
             edge_style(&e.kind)
         };
-        write!(out,r##"<mxCell id="{id}" data-model-id="{id}" data-kind="{}" value="{}" edge="1" parent="1" source="{}" target="{}" style="{routing}{arrow}html=0;strokeColor=#617991;strokeWidth=1.5;fontSize=13;labelBackgroundColor=#ffffff;"><mxGeometry relative="1" as="geometry">{points}</mxGeometry></mxCell>"##,e.kind,xml(&e.label),e.from,e.to).unwrap();
+        let label = if decision && path.is_some() {
+            xml(&guard(&e.label))
+        } else {
+            xml(&e.label)
+        };
+        write!(out,r##"<mxCell id="{id}" data-model-id="{id}" data-kind="{}" value="{label}" edge="1" parent="1" source="{}" target="{}" style="{routing}{arrow}html=0;strokeColor=#617991;strokeWidth=1.5;fontSize=13;labelBackgroundColor=#ffffff;"><mxGeometry relative="1"{label_pos} as="geometry">{points}</mxGeometry></mxCell>"##,e.kind,e.from,e.to).unwrap();
     }
     out.push_str("</root></mxGraphModel></diagram></mxfile>");
     out

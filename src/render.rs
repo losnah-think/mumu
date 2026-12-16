@@ -1,3 +1,4 @@
+mod activity;
 mod annotations;
 mod containers;
 mod links;
@@ -290,17 +291,48 @@ fn edge_width(kind: Kind) -> i32 {
     }
 }
 
+pub(crate) fn guard(text: &str) -> String {
+    let s = text.trim();
+    if s.is_empty() || (s.starts_with('[') && s.ends_with(']')) {
+        s.to_owned()
+    } else {
+        format!("[{s}]")
+    }
+}
+
 fn layout(d: &Diagram, links: &[(usize, usize, &str)], boxes: &mut [Bounds], right: bool) {
+    let activity = activity::enabled(d);
     let mut children = vec![vec![]; boxes.len()];
     let mut parents = vec![vec![]; boxes.len()];
-    let mut spacing = vec![style::gap(d, "ink.rankGap", if right { 98 } else { 55 }); boxes.len()];
+    let mut spacing = vec![
+        style::gap(
+            d,
+            "ink.rankGap",
+            if right {
+                98
+            } else if activity {
+                38
+            } else {
+                55
+            }
+        );
+        boxes.len()
+    ];
     for &(a, b, text) in links {
         if d.kind != Kind::Sequence && !text.is_empty() {
-            let label = Label::new(text, edge_width(d.kind)).styled(&d.nodes[a], "arrow.");
+            let label = if activity && d.nodes[a].kind == "decision" {
+                Label::new(&guard(text), 160)
+            } else {
+                Label::new(text, edge_width(d.kind))
+            }
+            .styled(&d.nodes[a], "arrow.");
             spacing[a] = spacing[a].max(if right { label.w + 44 } else { label.h + 34 });
         }
         children[a].push(b);
         parents[b].push(a);
+    }
+    if activity {
+        return activity::arrange(d, links, boxes, &spacing);
     }
     let tree = matches!(d.kind, Kind::Mindmap | Kind::Tree);
     let mut rows = if d.kind == Kind::Sequence {
@@ -363,6 +395,8 @@ fn layout(d: &Diagram, links: &[(usize, usize, &str)], boxes: &mut [Bounds], rig
 #[derive(Default)]
 struct Canvas {
     reverse: bool,
+    activity: bool,
+    routes: Option<Vec<Vec<(i32, i32)>>>,
     edge: links::Ink,
     body: String,
     extent: Option<(i32, i32, i32, i32)>,
@@ -378,13 +412,19 @@ impl Canvas {
         if text.is_empty() {
             return;
         }
-        let label = Label::new(text, limit).styled(source, "arrow.");
+        let decision = self.activity && source.kind == "decision";
+        let display = decision.then(|| guard(text));
+        let label = Label::new(display.as_deref().unwrap_or(text), limit).styled(source, "arrow.");
         let (w, h) = (label.w + 10, label.h + 2);
         self.include(x, y, w / 2, h / 2);
-        let (fill, stroke) = if sequence {
-            ("#ffffff", "none")
+        let (fill, stroke, color) = if sequence {
+            ("#ffffff", "none", "#146c63")
+        } else if decision && activity::priority(text) > 0 {
+            ("#FFF1ED", "#F5C0AB", "#A13B18")
+        } else if decision {
+            ("#EDF5FF", "#C2D8FA", "#144997")
         } else {
-            ("#f4fbfa", "#c8e6e0")
+            ("#f4fbfa", "#c8e6e0", "#146c63")
         };
         write!(
             self.body,
@@ -400,7 +440,7 @@ impl Canvas {
             xml(text)
         )
         .unwrap();
-        label.draw(&mut self.body, x, y, 14, "#146c63");
+        label.draw(&mut self.body, x, y, 14, color);
         self.body.push_str("</g>");
     }
 
@@ -549,6 +589,8 @@ impl Canvas {
         let left = boxes.iter().map(|b| b.x - b.rx).min().unwrap_or(0);
         let right_edge = boxes.iter().map(|b| b.x + b.rx).max().unwrap_or(0);
         let mut rail = if d.kind == Kind::Lifecycle { 86 } else { 42 };
+        let activity = native && activity::enabled(d);
+        self.activity = activity;
         let mut captions = Vec::new();
         let threshold = style::gap(d, "ink.groupInheritance", 0) as usize;
         let mut inheritance = std::collections::BTreeMap::new();
@@ -570,6 +612,11 @@ impl Canvas {
             if self.edge.hidden {
                 continue;
             }
+            if activity && self.edge.attrs == style::edge("") {
+                self.edge.attrs = r#"marker-end="url(#flow-open)""#.into();
+            }
+            let decision = activity && d.nodes[i].kind == "decision";
+            let limit = if decision { 160 } else { edge_width(d.kind) };
             let (mut a, mut b) = (boxes[i], boxes[j]);
             let grouped = edge.kind == "inherits"
                 && inheritance.get(&j).is_some_and(|count| *count >= threshold);
@@ -611,6 +658,10 @@ impl Canvas {
                     vec![(from, a.y), (x, a.y), (x, b.y), (to, b.y)]
                 };
                 (path, (x, (a.y + b.y) / 2))
+            } else if activity
+                && let Some(route) = activity::route(d, links, &boxes[..d.nodes.len()], index)
+            {
+                route
             } else if end > start
                 && !boxes[..d.nodes.len()].iter().any(|v| {
                     v.y > start
@@ -646,32 +697,43 @@ impl Canvas {
             };
             // An already placed badge is an obstacle for later native paths.
             let badge = (native && !text.is_empty()).then(|| {
-                let label = Label::new(text, edge_width(d.kind)).styled(&d.nodes[i], "arrow.");
+                let label = if decision {
+                    Label::new(&guard(text), limit)
+                } else {
+                    Label::new(text, limit)
+                }
+                .styled(&d.nodes[i], "arrow.");
                 let (w, h) = (label.w / 2 + 7, label.h / 2 + 3);
                 let (rx, ry) = if right { (h, w) } else { (w, h) };
                 Bounds { x, y, rx, ry }
             });
-            let (x, y) = if native
+            let (points, (x, y)) = if native
                 && i != j
                 && (links::obstructed(&points, &boxes, i, j)
                     || links::crowded(&boxes, badge, (x, y)))
                 && let Some((path, label)) = links::detour(&boxes, i, j, rail, badge, d.nodes.len())
             {
-                self.path(&path, right);
-                label
+                (path, label)
+            } else {
+                (points, (x, y))
+            };
+            if let Some(routes) = &mut self.routes {
+                routes[index] = points;
             } else {
                 self.path(&points, right);
-                (x, y)
-            };
+            }
             if let Some(b) = badge {
                 boxes.push(Bounds { x, y, ..b })
+            }
+            if self.routes.is_some() {
+                continue;
             }
             let y = if self.reverse { -y } else { y };
             let (x, y) = if right { (y, x) } else { (x, y) };
             if matches!(d.kind, Kind::Lifecycle | Kind::Dataflow) {
                 captions.push((text, x, y, i));
             } else {
-                self.badge(text, x, y, 102, false, &d.nodes[i]);
+                self.badge(text, x, y, limit, false, &d.nodes[i]);
             }
         }
         for (text, x, y, i) in captions {
@@ -729,6 +791,35 @@ impl Canvas {
             .map(xml)
             .collect::<Vec<_>>()
             .join("&#10;");
+        if self.activity && node.pos.is_none() {
+            // The named start/end steps remain editable actions. The
+            // initial and final control nodes are separate from their text.
+            let tip = match node.kind.as_str() {
+                "start" => Some((y - ry - 36, true)),
+                "end" if !scene.links.iter().any(|&(from, _, _)| from == i) => {
+                    Some((y + ry + 36, false))
+                }
+                _ => None,
+            };
+            if let Some((cy, initial)) = tip {
+                self.include(x, cy, 12, 12);
+                let (y1, y2) = if initial {
+                    (cy + 9, y - ry)
+                } else {
+                    (y + ry, cy - 12)
+                };
+                write!(self.body,r##"<g class="activity-terminal"><line x1="{x}" y1="{y1}" x2="{x}" y2="{y2}" stroke="#687f93" stroke-width="1.8" marker-end="url(#flow-open)"/>"##).unwrap();
+                if !initial {
+                    write!(self.body,r##"<circle cx="{x}" cy="{cy}" r="12" stroke="#263e59" stroke-width="2" fill="none"/>"##).unwrap();
+                }
+                let radius = if initial { 9 } else { 7 };
+                write!(
+                    self.body,
+                    r##"<circle cx="{x}" cy="{cy}" r="{radius}" fill="#263e59"/></g>"##
+                )
+                .unwrap();
+            }
+        }
         let out = &mut self.body;
         let (box_x, box_y) = (x - rx, y - ry);
         let shadow = if node
@@ -805,6 +896,7 @@ impl Canvas {
                 "actor" => ("#def5ef", "#279b89", 10, ""),
                 _ => ("#ffffff", "#8fbdb8", 10, ""),
             };
+            let radius = if self.activity { 12 } else { radius };
             let radius = style::metric(node, "ink.corner").unwrap_or(radius);
             if matches!(node.kind.as_str(), "end" | "root") {
                 text = "#ffffff";
@@ -816,7 +908,7 @@ impl Canvas {
                 out,
                 r#"<rect x="-{rx}" y="-{ry}" width="{w}" height="{h}" rx="{radius}" fill="{fill}" stroke="{stroke}" stroke-width="1.7"/>"#
             ).unwrap();
-            if !icon.is_empty() {
+            if !self.activity && !icon.is_empty() {
                 offset = 12;
                 let stroke = if node.kind == "end" {
                     "white"
@@ -838,6 +930,19 @@ impl Canvas {
 
 fn coordinates(b: &Bounds) -> (i32, i32, i32, i32) {
     (b.x, b.y, b.rx, b.ry)
+}
+
+pub(crate) fn activity_routes(d: &Diagram) -> Vec<Vec<(i32, i32)>> {
+    if !activity::enabled(d) || d.nodes.iter().any(|n| n.pos.is_some()) {
+        return vec![];
+    }
+    let scene = Scene::new(d);
+    let mut canvas = Canvas {
+        routes: Some(vec![vec![]; d.edges.len()]),
+        ..Canvas::default()
+    };
+    canvas.flow(d, &scene.links, &scene.actual, false, true);
+    canvas.routes.unwrap()
 }
 
 pub(crate) fn geometry(d: &Diagram) -> Vec<(i32, i32, i32, i32)> {

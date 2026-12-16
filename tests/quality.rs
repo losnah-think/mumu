@@ -80,6 +80,84 @@ fn overlapping_independent_paths_differ_from_a_shared_branch() {
 }
 
 #[test]
+fn downward_decisions_check_actual_crossings_between_clear_nodes() {
+    let source = r#"flow "지출 처리" {
+    start s "접수"
+    decision a "승인 여부"
+    end b "지급"
+    task c "정정"
+    end d "보류"
+    s -> a
+    a -> b when "승인"
+    a -> c when "반려"
+    c -> d
+    position s 0 -150
+    position a 0 0
+    position b 0 650
+    position c -350 0
+    position d 350 450
+}"#;
+    let r = report(source);
+    assert_eq!(r["passed"], true);
+    assert_eq!(r["warnings"], 1);
+    let hit = issue(&r, "edge_crossing");
+    assert_eq!(hit["edge"], 3);
+    assert_eq!(hit["relatedEdge"], 1);
+    assert_eq!(hit["line"], 10);
+    assert_eq!(
+        audit(&parse(source).unwrap(), "showcase").unwrap()["passed"],
+        false
+    );
+    for clear in [
+        source.replace("350 450", "-350 450"),
+        source.replace("decision a", "task a"),
+        source.replace("start s", "direction right\n    start s"),
+    ] {
+        assert!(!report(&clear).to_string().contains("edge_crossing"));
+    }
+}
+
+#[test]
+fn a_hand_placed_fork_can_share_its_initial_leg() {
+    let source = r#"flow "결재" {
+    start s "접수"
+    decision a "승인 여부"
+    end b "지급"
+    end c "취소"
+    s -> a
+    a -> b when "승인"
+    a -> c when "반려"
+    position s 0 -150
+    position a 0 0
+    position b -250 200
+    position c 250 200
+}"#;
+    assert_eq!(report(source)["warnings"], 0);
+}
+
+#[test]
+fn a_return_cannot_retrace_its_own_submission() {
+    let source = r#"flow "보완" {
+    start s "요청"
+    decision a "승인 여부"
+    task c "정정"
+    end b "지급"
+    s -> c -> a
+    a -> b when "승인"
+    a -> c when "반려"
+    position s -350 -170
+    position c -350 0
+    position a 0 0
+    position b 0 300
+}"#;
+    let r = report(source);
+    let hit = issue(&r, "shared_corridor");
+    assert_eq!(hit["edge"], 3);
+    assert_eq!(hit["relatedEdge"], 1);
+    assert!(!r.to_string().contains("edge_crossing"));
+}
+
+#[test]
 fn evidence_counts_do_not_claim_that_unprovided_text_was_verified() {
     let src = "architecture 처리:\n  service a \"처리\"\n  database b \"이력\"\n  a -> b\n  owner a \"운영팀\"\n  source a 1\n  source b 3";
     let d = parse(src).unwrap();

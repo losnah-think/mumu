@@ -400,6 +400,22 @@ impl Rect {
             b: (y + h) as f64,
         }
     }
+    fn enclosing(path: &[Point]) -> Self {
+        let (x, y) = path[0];
+        let mut bounds = Self {
+            l: x,
+            t: y,
+            r: x,
+            b: y,
+        };
+        for &(x, y) in path {
+            bounds.l = bounds.l.min(x);
+            bounds.r = bounds.r.max(x);
+            bounds.t = bounds.t.min(y);
+            bounds.b = bounds.b.max(y);
+        }
+        bounds
+    }
     fn overlaps(self, b: Self) -> bool {
         self.l < b.r && self.r > b.l && self.t < b.b && self.b > b.t
     }
@@ -428,17 +444,36 @@ impl Rect {
 fn related(a: &Edge, b: &Edge) -> bool {
     a.from == b.from || a.to == b.to || a.to == b.from || a.from == b.to
 }
-fn shared(a: &[Point], b: &[Point]) -> bool {
+fn shared(a: &[Point], b: &[Point], common_port: bool) -> bool {
     let overlap =
         |x: f64, y: f64, p: f64, q: f64| x.max(y).min(p.max(q)) - x.min(y).max(p.min(q)) >= 8.;
     a.windows(2).any(|s| {
         let ((x, y), (u, v)) = (s[0], s[1]);
         (x == u || y == v)
             && b.windows(2).any(|t| {
+                // A hand-placed fork or join can share its first or last leg.
+                if common_port
+                    && ((s[0] == t[0] && s[0] == a[0] && t[0] == b[0])
+                        || (s[1] == t[1] && s[1] == a[a.len() - 1] && t[1] == b[b.len() - 1]))
+                {
+                    return false;
+                }
                 let ((p, q), (r, h)) = (t[0], t[1]);
                 (x == u && x == p && p == r && overlap(y, v, q, h))
                     || (y == v && y == q && q == h && overlap(x, u, p, r))
             })
+    })
+}
+
+// Both segments must straddle the other. Exclude endpoint touches, tangents
+// and collinear runs, which are measured separately by shared().
+fn crossing(a: &[Point], b: &[Point]) -> bool {
+    let side = |p: Point, q: Point, r: Point| (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0);
+    a.windows(2).any(|s| {
+        b.windows(2).any(|t| {
+            side(s[0], s[1], t[0]) * side(s[0], s[1], t[1]) < 0.
+                && side(t[0], t[1], s[0]) * side(t[0], t[1], s[1]) < 0.
+        })
     })
 }
 
@@ -589,6 +624,11 @@ fn composition(d: &Diagram, out: &mut Vec<Value>) -> Result<(), String> {
     if layout.lines.len() != d.edges.len() || layout.labels.len() != labels.len() {
         return Err("실제 SVG와 연결 또는 문구의 개수가 달라 안전하게 대조할 수 없습니다.".into());
     }
+    let decisions = d.kind == Kind::Flow
+        && d.direction == "down"
+        && d.nodes.iter().any(|n| n.kind == "decision");
+    let manual = decisions && d.nodes.iter().all(|n| n.pos.is_some());
+    let mut bounds = Vec::new();
     for (i, (path, e)) in layout.lines.iter().zip(&d.edges).enumerate() {
         for (&b, n) in boxes.iter().zip(&d.nodes) {
             if e.from != n.id && e.to != n.id && path.windows(2).any(|s| b.crossed(s[0], s[1])) {
@@ -609,17 +649,43 @@ fn composition(d: &Diagram, out: &mut Vec<Value>) -> Result<(), String> {
                 break;
             }
         }
-        if let Some(j) = layout.lines[..i]
-            .iter()
-            .enumerate()
-            .find_map(|(j, p)| (!related(e, &d.edges[j]) && shared(path, p)).then_some(j))
-        {
+        if decisions {
+            let area = Rect::enclosing(path);
+            if let Some(j) = bounds
+                .iter()
+                .enumerate()
+                .position(|(j, &other)| area.overlaps(other) && crossing(path, &layout.lines[j]))
+            {
+                let mut v = edge(
+                    issue(
+                        "warning",
+                        "edge_crossing",
+                        e.line,
+                        format!(
+                            "{} → {} 선이 {} → {} 선과 교차합니다.",
+                            e.from, e.to, d.edges[j].from, d.edges[j].to
+                        ),
+                        "분기와 복귀 경로가 서로 지나지 않도록 단계 위치를 조정하세요.",
+                    ),
+                    d,
+                    i,
+                );
+                v["relatedEdge"] = json!(j);
+                out.push(v);
+            }
+            bounds.push(area);
+        }
+        if let Some(j) = layout.lines[..i].iter().enumerate().find_map(|(j, p)| {
+            let other = &d.edges[j];
+            let common_port = manual && (e.from == other.from || e.to == other.to);
+            ((decisions || !related(e, other)) && shared(path, p, common_port)).then_some(j)
+        }) {
             let mut v = edge(
                 issue(
                     "warning",
                     "shared_corridor",
                     e.line,
-                    "서로 관련 없는 두 연결선이 8px 이상 겹칩니다.",
+                    "두 연결선이 같은 직선 위에서 8px 이상 겹칩니다.",
                     "끝점을 분리하거나 진행 방향을 변경하세요.",
                 ),
                 d,

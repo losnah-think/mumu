@@ -2,13 +2,46 @@
 
 # MUMU
 
-**[주문 흐름도 열기](https://losnah-think.github.io/mumu/?example=rules)** · [60초 영상 보기](https://losnah-think.github.io/mumu/demo/) · [English guide](README.en.md) · [AI로 그리기](#model-api) · [GitHub 저장](#github-save) · [Codex와 Claude Code](#agent-skill) · [CLI로 재현하기](#cli) · [다이어그램 17종](docs/language.md)
+**[다단계 구매 결재 열기](https://losnah-think.github.io/mumu/?example=procurement)** · [주문 흐름도](https://losnah-think.github.io/mumu/?example=rules) · [60초 영상 보기](https://losnah-think.github.io/mumu/demo/) · [English guide](README.en.md) · [AI로 그리기](#model-api) · [GitHub 저장](#github-save) · [Codex와 Claude Code](#agent-skill) · [CLI로 재현하기](#cli) · [다이어그램 17종](docs/language.md)
 
 MUMU는 업무 절차를 그리는 오픈소스 편집기이자 [에이전트 스킬](skills/mumu/SKILL.md)입니다. 절차를 한 줄씩 적으면 그림이 바뀌고, 그림에서 단계 이름을 바꾸면 원문도 바뀝니다. 브라우저와 CLI가 같은 Rust 엔진으로 분기와 종료 경로를 검사합니다.
+
+## 네 번의 결재에서 반려되면 어디로 돌아갈까요?
+
+[지출 결재 예제 열기](https://losnah-think.github.io/mumu/?example=review) · [편집 원본](examples/advanced/review.flow)
+
+재무팀이 영수증 누락으로 반려했다면, 영수증을 붙인 뒤 누구에게 다시 올릴까요? 이 예제에서는 **팀장**에게 돌아갑니다. 본부장이 예산 항목을 반려하면 **재무팀**부터 다시 검토합니다.
+
+아래 그림은 좌표를 지정하지 않고 생성했습니다. 승인 경로는 마름모 아래로 이어지고 반려 경로는 옆으로 나간 뒤 보완 단계로 내려갑니다. 재검토 단계가 같아도 화살표는 서로 다른 지점에 닿습니다.
+
+[![네 단계 승인과 네 가지 보완 경로](docs/review.svg)](https://losnah-think.github.io/mumu/?example=review)
+
+**직접 바꿔 보기** · 원문에서 `증빙 -> 팀장`을 `증빙 -> 기안`으로 바꿔 보세요. 영수증을 다시 붙인 뒤 결의서 작성으로 돌아가는 선을 편집기가 다시 그립니다.
+
+## CLI로 그리는 주문 처리 과정
 
 [![재고량과 카드 승인 여부에 따라 주문 한 건이 네 가지 결과로 갈리는 모습](docs/branches.gif)](https://losnah-think.github.io/mumu/demo/)
 
 **다운로드** · [전체 60초 MP4](https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-CLI-Branches-60s.mp4) · [조건 분기 18초 MP4](https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-Flowchart-18s.mp4) · [예제 원본과 결과물 ZIP](https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-Branches-demo.zip)
+
+## 980만 원과 1,200만 원짜리 발주는 누가 승인할까요?
+
+[구매부터 정산까지 24단계 열기](https://losnah-think.github.io/mumu/?example=procurement) · [편집 원본](examples/advanced/procurement.flow) · [전체 그림](docs/procurement.svg)
+
+예산이 충분하면 두 건 모두 팀장 결재를 받습니다. **980만 원**은 팀장 승인 후 바로 발주하고, **1,200만 원**은 본부장 승인까지 받아야 합니다. 팀장이 반려하면 오른쪽 경로를 따라 견적을 고치고 예산부터 다시 확인합니다.
+
+[스킬을 설치](#agent-skill)한 뒤 Codex에서는 `$mumu`, Claude Code에서는 `/mumu` 뒤에 아래처럼 요청해 보세요.
+
+> 구매 요청부터 대금 지급까지 그려 줘. 예산이 부족하면 보류하고 팀장 반려 시 견적을 고쳐 재상신해. 천만 원 이상이면 본부장 결재도 받고, 본부장 반려 시 취소해. 검수에 실패하면 교환 후 다시 검사해. 발주서, 입고 내역, 청구서의 수량과 단가가 일치해야 지급해. 다르면 정정 요청 후 다시 대조해. 입고 확정이나 대조를 건너뛰고 지급할 수 있는지 검사해 줘.
+
+<details>
+<summary>6개 판단과 3개 반복 경로 보기</summary>
+
+[![팀장과 본부장 결재, 불량품 교환, 청구서 정정이 포함된 구매 절차](docs/procurement.svg)](https://losnah-think.github.io/mumu/?example=procurement)
+
+`cycle` 세 건은 견적 수정, 교환품 재검수, 청구서 정정 후 각각 어느 단계로 돌아가는지 확인하는 안내입니다.
+
+</details>
 
 ## 주문 한 건이 네 가지 결과로 갈리는 이유
 
@@ -53,7 +86,7 @@ flow 구매 승인:
     end 처리 완료
 ```
 
-반려한 뒤 어떻게 처리할까요? [바로 종료](https://losnah-think.github.io/mumu/)와 [보완 후 재요청](https://losnah-think.github.io/mumu/?example=purchase)을 비교해 보세요. 재요청 예제에는 `goto 요청`이 있어 반복 경로가 표시됩니다. 승인하면 발주서를 만들고 정상적으로 끝납니다.
+반려한 뒤 어떻게 처리할까요? [바로 종료](https://losnah-think.github.io/mumu/?example=first)와 [보완 후 재요청](https://losnah-think.github.io/mumu/?example=purchase)을 비교해 보세요. 재요청 예제에는 `goto 요청`이 있어 반복 경로가 표시됩니다. 승인하면 발주서를 만들고 정상적으로 끝납니다.
 
 [![그림에서 Review budget을 바꾸면 원문 3행이 함께 바뀌는 모습](docs/demo.gif)](https://losnah-think.github.io/mumu/?example=approval)
 

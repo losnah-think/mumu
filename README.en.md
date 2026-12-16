@@ -2,13 +2,46 @@
 
 # MUMU
 
-**[Open the checkout flowchart](https://losnah-think.github.io/mumu/?example=rules)** · [Watch the 60-second demo](https://losnah-think.github.io/mumu/demo/) · [한국어](README.md) · [Model APIs](#model-api) · [GitHub saves](#github-save) · [Codex and Claude Code](#agent-skill) · [Replay the CLI commands](#cli) · [17 diagram types](docs/language.md)
+**[Open the procurement workflow](https://losnah-think.github.io/mumu/?example=procurement)** · [Checkout flowchart](https://losnah-think.github.io/mumu/?example=rules) · [Watch the 60-second demo](https://losnah-think.github.io/mumu/demo/) · [한국어](README.md) · [Model APIs](#model-api) · [GitHub saves](#github-save) · [Codex and Claude Code](#agent-skill) · [Replay the CLI commands](#cli) · [17 diagram types](docs/language.md)
 
 MUMU is an open-source diagram editor and [agent skill](skills/mumu/SKILL.md). Write a workflow one step per line. Rename a step on the canvas and the corresponding line changes in the source. The browser and CLI share a Rust engine for rendering and checking paths.
+
+## Who reviews a rejected expense after the fix?
+
+[Open the four-stage approval example](https://losnah-think.github.io/mumu/?example=review) · [Editable source](examples/advanced/review.flow)
+
+In this example, Finance sends a missing receipt back for correction. The team lead reviews the resubmission. If the director asks for a budget change, the corrected request goes to Finance instead.
+
+Approvals run straight down. Rejections turn sideways, then descend to the correction. Return arrows land at separate points, even when two reviewers send a request back to the same step. The source contains no manual coordinates.
+
+[![Four approval gates with separate return paths](docs/review.svg)](https://losnah-think.github.io/mumu/?example=review)
+
+Try replacing `증빙 -> 팀장` with `증빙 -> 기안` in the editor. Watch the receipt correction return to the original author.
+
+## From CLI to checkout diagram
 
 [![Watch one order take four different paths based on inventory and payment status](docs/branches.gif)](https://losnah-think.github.io/mumu/demo/)
 
 **Download** · [Full demo, 60s MP4](https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-CLI-Branches-60s.mp4) · [Decisions only, 18s MP4](https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-Flowchart-18s.mp4) · [Source files and outputs, ZIP](https://github.com/losnah-think/mumu/releases/download/v0.1.0/MUMU-Branches-demo.zip)
+
+## Who approves a ₩9.8M order? What about ₩12M?
+
+[Open the 24-step workflow in Korean](https://losnah-think.github.io/mumu/?example=procurement) · [Editable source](examples/advanced/procurement.flow) · [Full diagram](docs/procurement.svg)
+
+Assuming enough budget, both requests need the team lead’s approval. The **₩9.8M** order goes straight to the supplier. The **₩12M** order also needs a director’s approval. If the team lead rejects either request, follow the branch on the right to revise the quote and check the budget again.
+
+[Install the skill](#agent-skill), then use `$mumu` in Codex or `/mumu` in Claude Code with this prompt.
+
+> Diagram procurement from request to payment. Put over-budget requests on hold. If the team lead rejects a request, revise the quote and resubmit. At ₩10M or more, get director approval too. Cancel if the director declines. Replace and reinspect defective goods. Only pay when quantities and unit prices match across the purchase order, goods receipt and invoice. Otherwise ask for a corrected invoice and check again. Can any path reach payment without confirming receipt and matching the documents?
+
+<details>
+<summary>See the six decisions and three retry loops</summary>
+
+[![Procurement workflow with two approval levels, a replacement loop and invoice corrections](docs/procurement.svg)](https://losnah-think.github.io/mumu/?example=procurement)
+
+The three `cycle` notices identify where a revised quote, a replacement delivery and a corrected invoice rejoin the workflow.
+
+</details>
 
 ## One order, four outcomes
 

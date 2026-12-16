@@ -1,6 +1,6 @@
 # Flow 품질 검사
 
-2026-12-15 기준. Rust가 읽은 [.flow 17종](flow-modes.md)의 관계와 실제 SVG 배치를 검사한다. [Archify 3.3.5의 배치 원칙](https://github.com/tt-a1i/archify/blob/3383334ae2d443457af080e4f611e94c26cf12a6/archify/references/authoring-contract.md) 중 관련 없는 노드 관통, 독립 경로 중첩, 조건별 검토 기준을 참고했다. 아래 판정은 Flow의 자체 규칙에 따른다.
+2026-12-16 기준. Rust가 읽은 [.flow 17종](flow-modes.md)의 관계와 실제 SVG 배치를 검사한다. [Archify 3.3.5의 배치 원칙](https://github.com/tt-a1i/archify/blob/3383334ae2d443457af080e4f611e94c26cf12a6/archify/references/authoring-contract.md) 중 관련 없는 노드 관통, 독립 경로 중첩, 조건별 검토 기준을 참고했다. 아래 판정은 Flow의 자체 규칙에 따른다.
 
 ## 실행
 
@@ -8,6 +8,7 @@
 
 ```sh
 cargo run --locked -- audit examples/easy/dataflow.flow standard
+cargo run --locked -- audit examples/advanced/procurement.flow showcase
 cargo run --locked -- audit examples/easy/lifecycle.flow showcase -o lifecycle-quality.json
 ```
 
@@ -29,7 +30,8 @@ cargo run --locked -- audit examples/easy/lifecycle.flow showcase -o lifecycle-q
 | 근거 | 제공된 원문 행의 범위 초과와 표시 문구 불일치는 오류 | `source 업무 3`의 행은 빈 줄을 제외하고 공백을 정리한 원문에서 센다. 시간은 시각·구간과 단위까지 대조한다. 원문이 있거나 일부 근거를 지정한 경우 나머지 미지정 항목에 경고한다. |
 | 담당 | 일부 항목에 담당자를 지정했거나 `environment`가 `production`인 노드의 담당 누락은 권장 사항 | 담당 조직이 확인된 노드에 `owner 업무 "구매팀"`을 지정한다. 시작·종료와 외부 참여자 등은 제외한다. |
 | 배치 | 겹친 노드 영역, 소속 경계 이탈, 다른 노드를 통과하는 선은 오류 | 수동 `position`을 지우거나 위치·진행 방향을 바꾼다. |
-| 가독성 | 연결 문구와 도형·문구·다른 선이 겹치거나 독립 경로가 같은 직선 위에서 8px 이상 겹치면 경고 | 연결 설명을 줄이거나 관련 노드들의 간격을 넓힌다. 끝점이 같은 연결의 공용 구간은 허용한다. |
+| 가독성 | 연결 문구와 도형·문구·다른 선이 겹치거나 독립 경로가 같은 직선 위에서 8px 이상 겹치면 경고 | 연결 설명을 줄이거나 관련 노드들의 간격을 넓힌다. 아래 방향의 분기 플로우차트 외에는 끝점을 공유하는 연결의 공용 구간을 허용한다. |
+| 분기 경로 | 아래로 진행하는 `flow`에 `decision`이 있으면 선끼리 교차하거나 8px 이상 겹칠 때 경고 | 반려·재상신 경로를 승인 경로와 분리한다. 같은 단계에 연결된 선도 검사한다. |
 
 ### 원문 검증 범위
 
@@ -40,6 +42,8 @@ cargo run --locked -- audit examples/easy/lifecycle.flow showcase -o lifecycle-q
 ### 선과 문구의 검사 범위
 
 Rust는 일반 연결의 기본 경로가 도형이나 이미 놓인 문구에 닿으면 양쪽 축에서 가까운 통로와 바깥 우회 경로를 비교한다. 끝점과 방향을 유지하고 문구를 놓을 수 있는 짧은 경로부터 선택한다. 피할 수 없는 충돌은 검사에 남는다. 외부 원문 렌더링은 기존 경로를 유지한다.
+
+분기 플로우차트에서 `edge_crossing`은 두 선이 서로 가로지르는 경우다. 같은 연결점에서 만나거나 스치기만 하면 경고하지 않는다. `shared_corridor`는 진행 방향에 관계없이 같은 직선 구간이 8px 이상 겹치는 경우다. 예를 들어 반려선이 상신선을 그대로 거슬러 올라가도 경고한다. 모든 단계에 `position`을 지정한 도표에서는 한 지점에서 나뉘는 첫 구간과 한 지점으로 합쳐지는 마지막 구간을 공유할 수 있다. 한 연결선에 같은 유형의 문제가 여러 번 발생하면 먼저 확인한 상대 연결선의 순번을 `relatedEdge`에 표시한다.
 
 노드의 사각 경계와 SVG 본문에 기록한 문구 상자를 기준으로 검사한다. 곡선은 짧은 선분으로 나누어 근사한다. 둥근 도형 모서리와 실제 브라우저 글꼴의 픽셀 차이는 화면에서 확인한다. 타임라인과 워터폴은 시간 위치가 고정되어 연결선 검사를 생략한다. 워터폴의 포함 관계는 들여쓰기와 부모 시간 범위로 검증한다.
 

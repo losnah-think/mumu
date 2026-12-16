@@ -2,7 +2,6 @@
 //! spine. Corners and labels occupy space. Through tracks can be crossed only
 //! at right angles, with a visible bridge added by the normal SVG renderer.
 use super::{Bounds, Diagram, Label, activity, edge_width, guard, returns::Wire};
-use std::{cmp::Reverse, collections::BinaryHeap};
 
 type Point = (i32, i32);
 type Link<'a> = (usize, usize, &'a str);
@@ -70,8 +69,42 @@ struct Grid {
     cells: Vec<u8>,
     marks: Vec<Bounds>,
     wide: bool,
+    cross: i32,
 }
 const PAD: i32 = 32;
+
+// Integer A* scores increase in small steps. Reuse the buckets between
+// edges, and resolve ties explicitly so bucket order cannot change a wire.
+#[derive(Default)]
+struct Queue {
+    bins: Vec<Vec<(i32, usize)>>,
+    head: usize,
+}
+impl Queue {
+    fn clear(&mut self) {
+        for b in &mut self.bins[self.head..] {
+            b.clear();
+        }
+        self.head = self.bins.len();
+    }
+    fn push(&mut self, f: i32, g: i32, state: usize) {
+        let i = f as usize;
+        if i >= self.bins.len() {
+            self.bins.resize_with(i + 16, Vec::new);
+        }
+        self.head = self.head.min(i);
+        self.bins[i].push((g, state));
+    }
+    fn pop(&mut self) -> Option<(i32, i32, usize)> {
+        while let Some(bin) = self.bins.get_mut(self.head) {
+            if let Some((g, s)) = bin.pop() {
+                return Some((self.head as i32, g, s));
+            }
+            self.head += 1;
+        }
+        None
+    }
+}
 impl Grid {
     fn index(&self, x: i32, y: i32) -> usize {
         (y / STEP + PAD) as usize * self.w + (x / STEP + PAD) as usize
@@ -215,6 +248,7 @@ impl Grid {
         target: Bounds,
         best: &mut [(i32, usize)],
         touched: &mut Vec<usize>,
+        open: &mut Queue,
     ) -> Option<(Vec<usize>, Port, Port, i32)> {
         if to.is_empty() {
             return None;
@@ -222,7 +256,7 @@ impl Grid {
         for s in touched.drain(..) {
             best[s].0 = i32::MAX
         }
-        let mut open = BinaryHeap::new();
+        open.clear();
 
         let estimate = |k| {
             let (x, y) = self.point(k);
@@ -234,13 +268,14 @@ impl Grid {
             if p.price < best[s].0 {
                 touched.push(s);
                 best[s] = (p.price, usize::MAX);
-                open.push(Reverse((p.price + estimate(p.tip), p.price, s)));
+                open.push(p.price + estimate(p.tip), p.price, s);
             }
         }
         let mut win = None;
         let mut bound = i32::MAX;
-        while let Some(Reverse((f, cost, s))) = open.pop() {
-            if f >= bound {
+        let mut win_key = (i32::MAX, usize::MAX);
+        while let Some((f, cost, s)) = open.pop() {
+            if f > bound {
                 break;
             }
             if cost != best[s].0 {
@@ -252,7 +287,8 @@ impl Grid {
             if !occupied {
                 for p in to.iter().filter(|p| p.tip == k) {
                     let finish = cost + p.price + if p.axis == axis { 0 } else { 4 };
-                    if finish < bound {
+                    if (finish, cost, s) < (bound, win_key.0, win_key.1) {
+                        win_key = (cost, s);
                         win = Some((s, *p));
                         bound = finish
                     }
@@ -269,19 +305,26 @@ impl Grid {
                     + if cell & WALL == 0 {
                         if cell == SPACE { 10 } else { 0 }
                     } else {
-                        CROSS
+                        self.cross
                     };
                 let next = 2 * u + a;
-                if g < best[next].0 {
+                if g == best[next].0 {
+                    let prev = best[next].1;
+                    if prev != usize::MAX
+                        && (f, cost, s) < (best[prev].0 + estimate(prev / 2), best[prev].0, prev)
+                    {
+                        best[next].1 = s;
+                    }
+                } else if g < best[next].0 {
                     let f = g + estimate(u);
-                    if f >= bound {
+                    if f > bound {
                         continue;
                     }
                     if best[next].0 == i32::MAX {
                         touched.push(next);
                     }
                     best[next] = (g, s);
-                    open.push(Reverse((f, g, next)));
+                    open.push(f, g, next);
                 }
             }
         }
@@ -357,18 +400,18 @@ pub(super) fn plan(
     links: &[Link],
     boxes: &mut [Bounds],
     limit: usize,
-) -> Option<Vec<Option<Wire>>> {
+) -> Option<(Wires, Option<Wires>)> {
     space(d, links, boxes);
     let mut degrees = vec![(0usize, 0usize); boxes.len()];
     for &(i, j, _) in links {
         degrees[i].1 += 1;
         degrees[j].0 += 1;
     }
-    let mut best = route(d, links, boxes, &degrees, false);
+    let mut best = route(d, links, boxes, &degrees, false, false);
     let mut middle = boxes.to_vec();
     if best.as_ref().is_none_or(|(score, _)| score.0 > 0)
         && center(links, &mut middle)
-        && let Some(candidate) = route(d, links, &middle, &degrees, false)
+        && let Some(candidate) = route(d, links, &middle, &degrees, false, false)
         && best.as_ref().is_none_or(|(score, _)| candidate.0 < *score)
     {
         boxes.copy_from_slice(&middle);
@@ -388,22 +431,33 @@ pub(super) fn plan(
                 b.ry = b.ry.max((count as i32 / 4).min(3) * STEP + 12);
             }
         }
-        best = route(d, links, &middle, &degrees, true);
+        best = route(d, links, &middle, &degrees, true, false);
         if best.is_some() {
             boxes.copy_from_slice(&middle);
         }
     }
-    best.filter(|(score, _)| score.0 < limit)
-        .map(|(_, wires)| wires)
+    let ((cuts, _), wires) = best.filter(|(score, _)| score.0 < limit)?;
+    // Revisit only drawings with crossings. Prioritize source columns,
+    // then nearly vertical and nearly horizontal paths.
+    let retry = if cuts > 0 {
+        route(d, links, boxes, &degrees, false, true)
+            .filter(|(score, _)| score.0 < cuts)
+            .map(|(_, wires)| wires)
+    } else {
+        None
+    };
+    Some((wires, retry))
 }
 
-type Solution = ((usize, i32), Vec<Option<Wire>>);
+type Wires = Vec<Option<Wire>>;
+type Solution = ((usize, i32), Wires);
 fn route(
     d: &Diagram,
     links: &[Link],
     boxes: &[Bounds],
     degrees: &[(usize, usize)],
     wide: bool,
+    retry: bool,
 ) -> Option<Solution> {
     let mut order: Vec<_> = (0..links.len()).collect();
     let w = (boxes.iter().map(|b| b.x).max()? / STEP + 2 * PAD) as usize;
@@ -416,6 +470,7 @@ fn route(
         cells: vec![0; w * h],
         marks: vec![],
         wide,
+        cross: if retry { CROSS + CROSS / 2 } else { CROSS },
     };
     for x in 0..w {
         base.cells[x] = WALL;
@@ -484,14 +539,16 @@ fn route(
         .collect();
     let mut distances = vec![(i32::MAX, usize::MAX); 2 * w * h];
     let mut touched = vec![];
+    let mut open = Queue::default();
     // Try guard-first, aligned, fan-out and layer orders. Later passes
     // reserve adjacent ports for loops and ordered ports for wide fans.
-    for pass in 0..12 {
+    for pass in if retry { 12..15 } else { 0..12 } {
         let mut grid = Grid {
             w,
             cells: base.cells.clone(),
             marks: vec![],
             wide,
+            cross: base.cross,
         };
         let mut result: Vec<_> = (0..links.len()).map(|_| None).collect();
         order.sort_by_key(|&k| {
@@ -512,6 +569,9 @@ fn route(
                 9 => (i32::from(a.y < b.y), len, a.x),
                 10 => (-a.y, b.x, len),
                 11 => (a.y, b.x, len),
+                12 => (a.x, -a.y, -len),
+                13 => ((a.x - b.x).abs(), a.x, -len),
+                14 => ((a.y - b.y).abs(), a.y, -len),
                 _ => unreachable!(),
             }
         });
@@ -581,9 +641,14 @@ fn route(
                     }
                 }
             }
-            let Some((steps, a, b, price)) =
-                grid.search(&from, &to, boxes[j], &mut distances, &mut touched)
-            else {
+            let Some((steps, a, b, price)) = grid.search(
+                &from,
+                &to,
+                boxes[j],
+                &mut distances,
+                &mut touched,
+                &mut open,
+            ) else {
                 break;
             };
             exits.insert(a.vertex, true);
@@ -632,4 +697,28 @@ fn route(
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Queue;
+
+    #[test]
+    fn search_frontier_reuses_buckets_without_stale_candidates() {
+        let mut q = Queue::default();
+        q.clear();
+        q.push(132, 100, 1);
+        q.push(8, 5, 2);
+        q.push(8, 6, 3);
+        assert_eq!(q.pop().unwrap().0, 8);
+        q.push(7, 4, 4);
+        assert_eq!(q.pop(), Some((7, 4, 4)));
+        assert_eq!(q.pop().unwrap().0, 8);
+        q.clear();
+        q.push(41, 40, 5);
+        assert_eq!(q.pop(), Some((41, 40, 5)));
+        assert_eq!(q.pop(), None);
+        q.clear();
+        assert_eq!(q.pop(), None);
+    }
 }

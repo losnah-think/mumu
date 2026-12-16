@@ -47,6 +47,7 @@ pub(super) fn pack(
 }
 
 // An eight-pixel half gap keeps adjacent 14px bridge arcs separate.
+// A six-pixel half gap uses 10px arcs. Keep the full vertical clearance.
 pub(super) fn pack_with_margin(
     d: &Diagram,
     links: &[(usize, usize, &str)],
@@ -62,14 +63,18 @@ pub(super) fn pack_with_margin(
     {
         return;
     }
-    // The tightest packing reduces the shape and label padding only.
-    // Wire bends still need the full clearance for the bridge arcs.
     let wire = margin.max(8);
-    let label_pad = if margin < 8 { 8 } else { 10 };
+    let label_pad = if margin == 2 {
+        10
+    } else if margin < 8 {
+        8
+    } else {
+        10
+    };
     let (mut x, mut y) = (Axis::default(), Axis::default());
     for (node, b) in d.nodes.iter().zip(boxes.iter()) {
         x.keep(b.x, b.rx + margin + 2);
-        y.keep(b.y, b.ry + margin + 4);
+        y.keep(b.y, b.ry + margin.max(4) + 4);
         match node.kind.as_str() {
             "start" => y.keep(b.y - b.ry - 32, 28),
             "end" => y.keep(b.y + b.ry + 32, 28),
@@ -78,7 +83,7 @@ pub(super) fn pack_with_margin(
     }
     for (&(i, _, text), w) in links.iter().zip(wires.iter().flatten()) {
         for &(px, py) in &w.points {
-            x.keep(px, wire);
+            x.keep(px, if margin == 2 { 6 } else { wire });
             y.keep(py, wire);
         }
         for s in w.points.windows(2) {

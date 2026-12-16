@@ -129,6 +129,10 @@ pub struct Preview {
 }
 
 pub fn analyze_flow(flow: &str, previous: &str) -> Result<Preview, Error> {
+    analyze(flow, previous, true)
+}
+
+fn analyze(flow: &str, previous: &str, refine: bool) -> Result<Preview, Error> {
     let (diagram, bindings) = parser::with_bindings(flow)?;
     let changes = if previous.trim().is_empty() {
         Vec::new()
@@ -141,7 +145,7 @@ pub fn analyze_flow(flow: &str, previous: &str) -> Result<Preview, Error> {
     };
     Ok(Preview {
         bindings,
-        svg: render(&diagram),
+        svg: render::render_preview(&diagram, refine),
         warnings: check(&diagram),
         diagram,
         changes,
@@ -151,7 +155,19 @@ pub fn analyze_flow(flow: &str, previous: &str) -> Result<Preview, Error> {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn preview(flow: &str, previous: &str) -> String {
-    match analyze_flow(flow, previous) {
+    preview_json(flow, previous, true)
+}
+
+/// Initial worker frame. Exports and the final frame use the full routing pass.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn preview_fast(flow: &str, previous: &str) -> String {
+    preview_json(flow, previous, false)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn preview_json(flow: &str, previous: &str, refine: bool) -> String {
+    match analyze(flow, previous, refine) {
         Ok(p) => serde_json::to_string(&p),
         Err(e) => serde_json::to_string(&e),
     }

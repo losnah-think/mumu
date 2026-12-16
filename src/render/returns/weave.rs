@@ -6,11 +6,11 @@ use super::*;
 pub(super) type Pin = (i32, i32, (usize, usize, Exit));
 
 // Count one physical intersection per crossing of two rails, including
-// every internal change of side. Caps above the start miss the spine.
+// every internal change of side. Both outside caps miss the spine.
 fn cost(rails: &[Bundle]) -> usize {
     let mut total = 0;
     for (i, b) in rails.iter().enumerate() {
-        total += usize::from(b.turn > 0 && !b.taps.contains(&b.target));
+        total += b.spine_cost();
         for a in &rails[..i] {
             if a.sign == b.sign {
                 total += b.cuts(a);
@@ -25,13 +25,50 @@ pub(super) use slots::Grid;
 use slots::Index;
 
 impl Destination {
+    // In the seed only direct returns, one turn and the top cap are offered.
+    pub(super) fn index_turns(&mut self, stride: i32) {
+        let mut pts = vec![-1 - self.target, self.target];
+        pts.extend(self.pins.iter().map(|p| p.0));
+        pts.extend(
+            self.options
+                .iter()
+                .map(|pair| pair[0].turn)
+                .filter(|&t| t > 0 && t < BOTTOM),
+        );
+        pts.sort_unstable();
+        pts.dedup();
+        self.query = Grid::new(pts, stride);
+    }
+    pub(super) fn reinsert<'a>(&'a self, sides: &mut [Vec<&'a Bundle>; 2], top: bool, turns: bool) {
+        for list in sides.iter_mut() {
+            list.retain(|b| b.target != self.target);
+        }
+        let (_, pair, positions) = if turns {
+            let look = sides.each_ref().map(|rs| Index::new(&self.query, rs));
+            self.best_pair(top, |side, b, limit| {
+                look[side].pair(b, &sides[side], limit)
+            })
+        } else {
+            self.best_pair(top, |side, b, _| b.best_slot(&sides[side]))
+        };
+        for i in 0..2 {
+            if !pair[i].members.is_empty() || pair[i].turn != 0 {
+                sides[i].insert(positions[i], &pair[i]);
+            }
+        }
+    }
+
     fn route(&self, rails: &mut Vec<Bundle>, stride: i32, pass: usize) {
         rails.retain(|b| b.target != self.target);
         let left = rails.partition_point(|b| b.sign < 0);
         let sides: [Vec<_>; 2] = [&rails[..left], &rails[left..]].map(|rs| rs.iter().collect());
         let look = sides.each_ref().map(|rs| Index::new(&self.query, rs));
         let (cost, pair, positions) = self.best_pair(false, |side, b, limit| {
-            look[side].pair(b, &sides[side], limit)
+            if b.turn >= BOTTOM {
+                b.best_slot(&sides[side])
+            } else {
+                look[side].pair(b, &sides[side], limit)
+            }
         });
 
         // Sometimes take a tie to expose different options for neighbouring routes.
@@ -69,7 +106,7 @@ impl Destination {
                 sides[usize::from(b.sign > 0)].push(b);
                 continue;
             }
-            limit += usize::from(b.turn > 0 && !b.taps.contains(&b.target));
+            limit += b.spine_cost();
             for (j, a) in rails.iter().enumerate() {
                 if a.sign == b.sign && (a.target != b.target || j < i) {
                     limit += if j < i { b.cuts(a) } else { a.cuts(b) };
@@ -199,6 +236,9 @@ impl Destination {
         for i in (root + 1..end).rev() {
             let mut best = [0, 1].map(|k| (active[i][k] ^ active[end][k]).count_ones() as usize);
             for j in i + 1..end {
+                if best[0] <= 1 && best[1] <= 1 {
+                    break;
+                }
                 let [a, b] = bound_tail[j];
                 let [l, r] = active[j];
                 best[0] = best[0].min(1 + b + (active[i][0] ^ l).count_ones() as usize);
@@ -311,7 +351,7 @@ impl Destination {
     }
 }
 
-fn size(d: &Diagram, links: &[Link], boxes: &[Bounds], wires: &[Option<Wire>]) -> Point {
+pub(super) fn size(d: &Diagram, links: &[Link], boxes: &[Bounds], wires: &[Option<Wire>]) -> Point {
     let mut canvas = Canvas::default();
     for (i, (node, b)) in d.nodes.iter().zip(boxes).enumerate() {
         canvas.include(b.x, b.y, b.rx, b.ry);
@@ -403,7 +443,7 @@ pub(super) fn refine(
         }
     }
     best.sort_by_key(|b| b.sign);
-    add_turns(&mut order, &plan.rows, links, &rank);
+    add_turns(&mut order, &plan.rows, links, &rank, false);
     let mut budget = size(d, links, boxes, wires);
     let mut selected = best.clone();
     let mut accepted = price;
@@ -414,8 +454,43 @@ pub(super) fn refine(
     // Retry the best unconstrained drawing, then reroute in both directions.
     // Freeze the accepted width and height before attempting any refinements.
     let finish = if passes >= 8 { 5 } else { 1 };
-    for pass in 0..passes + finish {
-        if pass == passes {
+    let end = passes + finish;
+    // Once the original footprint is fixed, try joining farther down
+    // an existing return. Keep the same quadratic work cap on large graphs.
+    let extra = (2_500_000 / n / n).min(16);
+    for pass in 0..end + extra {
+        if pass == end {
+            budget = size(d, links, boxes, wires);
+            for d in &mut order {
+                d.options.retain(|pair| pair[0].turn == 0);
+            }
+            add_turns(&mut order, &plan.rows, links, &rank, true);
+            best.clone_from(&selected);
+            price = accepted;
+        }
+        if pass >= end {
+            let round = pass - end;
+            if round % 4 == 0 {
+                current.clone_from(&best);
+            }
+            for i in 0..order.len() {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                order.swap(i, seed as usize % (1 + i));
+            }
+            if round % 4 == 2 {
+                let take = order.len() / 5;
+                current.retain(|r| !order[..take].iter().any(|d| d.target == r.target));
+            }
+            for d in &order {
+                d.route(&mut current, stride, round);
+            }
+            if round % 4 == 3 {
+                graft(&order, &mut current, stride);
+                for d in &order {
+                    d.polish(&mut current, stride);
+                }
+            }
+        } else if pass == passes {
             budget = size(d, links, boxes, wires);
             current.clone_from(&best);
         } else if pass > passes {
@@ -471,7 +546,13 @@ pub(super) fn refine(
         let mut candidate = boxes.to_vec();
         plan.place(d, links, &mut candidate, spacing);
         let mut paths = spine_wires(d, links, &candidate, plan);
-        for margin in if pass < passes { [10, 8] } else { [8, 4] } {
+        for margin in if pass >= end {
+            [4, 2]
+        } else if pass < passes {
+            [10, 8]
+        } else {
+            [8, 4]
+        } {
             compact::pack_with_margin(d, links, &mut candidate, &mut paths, margin);
             let (w, h) = size(d, links, &candidate, &paths);
             if w <= budget.0 && h <= budget.1 {
@@ -509,6 +590,115 @@ fn pack_rails(groups: &mut [Bundle]) {
             if b.sign == sign {
                 b.lane = new - r.lane + 1;
             }
+        }
+    }
+}
+
+// Move one flexible correction to a different branch of its own tree.
+// Remove orphaned turns first. Never merge different destinations or
+// reverse the first turn of a rejection coming straight from a gate.
+fn graft(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
+    for entry in order {
+        if !(2..=16).contains(&entry.pins.len()) {
+            continue;
+        }
+        let target = entry.target;
+        let mut sides: [Vec<&Bundle>; 2] = Default::default();
+        let mut local = vec![];
+        let mut old = 0;
+        for (i, b) in rails.iter().enumerate() {
+            if b.target != target {
+                sides[usize::from(b.sign > 0)].push(b);
+                continue;
+            }
+            local.push(b.clone());
+            old += b.spine_cost();
+            for (j, a) in rails.iter().enumerate() {
+                if a.sign == b.sign && (a.target != target || j < i) {
+                    old += if j < i { b.cuts(a) } else { a.cuts(b) };
+                }
+            }
+        }
+        if old == 0 {
+            continue;
+        }
+        let mut picked = Vec::new();
+        for &(y, fixed, member) in &entry.pins {
+            let source = local
+                .iter()
+                .position(|b| b.members.contains(&member))
+                .unwrap();
+            let from = &local[source];
+            let sign = -from.sign;
+            if fixed != 0 || y % stride == 1 {
+                continue;
+            }
+            let mut rest = local.clone();
+            rest[source].members.retain(|m| m.1 != member.1);
+            rest[source].taps.retain(|t| *t != y);
+            while let Some(k) = rest.iter().position(|b| b.taps.len() == 1) {
+                let drop = rest.remove(k);
+                let tap = drop.taps[0];
+                if tap != target {
+                    let b = rest
+                        .iter_mut()
+                        .find(|r| r.sign != drop.sign && r.taps.contains(&tap))
+                        .unwrap();
+                    b.taps.retain(|t| *t != tap);
+                }
+            }
+            let free_root = !rest
+                .iter()
+                .any(|b| b.sign == sign && b.taps.contains(&target));
+            if free_root {
+                rest.push(Bundle {
+                    target,
+                    taps: vec![target],
+                    sign,
+                    ..Default::default()
+                });
+            }
+            for sel in 0..rest.len() {
+                if rest[sel].sign != sign {
+                    continue;
+                }
+                let mut list = rest.clone();
+                list[sel].taps.push(y);
+                list[sel].members.push(member);
+                list[sel].taps.sort_unstable();
+                if free_root && sel + 1 != list.len() {
+                    list.pop();
+                }
+                let mut price = 0;
+                let mut built = vec![];
+                for b in list {
+                    let idx = usize::from(b.sign > 0);
+                    let (c, slot) = b.best_slot(&sides[idx]);
+                    price += c + b.spine_cost();
+                    if price >= old {
+                        break;
+                    }
+                    built.push((b, slot));
+                }
+                if price >= old {
+                    continue;
+                }
+                built.sort_by_key(|(b, slot)| std::cmp::Reverse((b.sign, *slot)));
+                if built.iter().enumerate().any(|(i, (a, _))| {
+                    built[..i]
+                        .iter()
+                        .any(|(b, _)| b.sign == a.sign && b.cuts(a) > 0)
+                }) {
+                    continue;
+                }
+                picked = built;
+                old = price;
+            }
+        }
+        if !picked.is_empty() {
+            let left = sides[0].len();
+            rails.retain(|b| b.target != target);
+            Destination::insert(rails, left, picked);
         }
     }
 }

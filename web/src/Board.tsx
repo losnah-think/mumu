@@ -13,6 +13,7 @@ type Props = {
   result: Preview
   lines: string[]
   valid: boolean
+  optimizing: boolean
   expanded: boolean
   expand: () => void
   edit: (text: string) => void
@@ -74,13 +75,14 @@ function NodeColors({ palette, getGroup }: { palette: string; getGroup: () => El
   </details>
 }
 
-export default function Board({ flow, result, lines, valid, expanded, expand, edit, jump, notify, applyLabel }: Props) {
+export default function Board({ flow, result, lines, valid, optimizing, expanded, expand, edit, jump, notify, applyLabel }: Props) {
   const { svg } = result
   const canvas = useRef<HTMLDivElement>(null)
   const keyboardNode = useRef<string | undefined>(undefined)
   const drag = useRef<Drag | null>(null)
   const [selected, select] = useState('')
   const [view, setView] = useState(initial)
+  const fitted = useRef<typeof initial | undefined>(undefined)
   const external = isExternal(result)
   const structured = result.diagram?.view
   const picking=!!structured && selected.startsWith('shape:')
@@ -107,13 +109,13 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
   const sequence = result.diagram?.kind === 'sequence'
   const timed = result.diagram?.kind === 'timeline' || result.diagram?.kind === 'waterfall'
   const limits = timed ? '시간 축에 맞춰 배치됩니다. 시각은 문법에서 수정하세요.' : sequence ? '좌우 80px 이내 · 가로 이동만 가능' : '좌우 80px, 상하 50px 이내 · 그룹 경계 유지'
-  const controls = useMemo(() => !external && node ? labelFields(flow, result, node) : [], [flow, result, node, external])
+  const controls = useMemo(() => valid && !external && node ? labelFields(flow, result, node) : [], [flow, result, node, external, valid])
   const [problem, setProblem] = useState('')
 
   useLayoutEffect(() => {
     drag.current = null
     setProblem('')
-    if (overlay) return
+    if (overlay || optimizing) return
     for (const item of canvas.current!.querySelectorAll<SVGGElement>('g[data-id]')) {
       item.tabIndex = 0
       item.setAttribute('role', 'button')
@@ -123,16 +125,27 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
       }
     }
     keyboardNode.current = undefined
-  }, [svg, selected, overlay])
+  }, [svg, selected, overlay, optimizing])
+
+  function fitWidth() {
+    fitted.current = widthView(canvas.current!)
+    setView(fitted.current)
+  }
 
   useLayoutEffect(() => {
-    setView(routed ? widthView(canvas.current!) : initial)
-  }, [routed])
+    // The final routes can be wider than the first frame. A manual zoom or pan replaces the fitted view.
+    if (routed) {
+      if (!fitted.current || view === fitted.current) fitWidth()
+    } else if (fitted.current) {
+      fitted.current = undefined
+      setView(initial)
+    }
+  }, [routed, svg])
 
   useLayoutEffect(() => {
     pin(undefined)
     hover(undefined)
-    if (!routed) return
+    if (!routed || optimizing) return
     const drawing = canvas.current!
     const nodes = new Map(Array.from(drawing.querySelectorAll<SVGGElement>('g[data-id]'), n => [n.dataset.id, n]))
     const paths = drawing.querySelectorAll<SVGPathElement>('path[data-flow-route]')
@@ -181,7 +194,7 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
       wires.current.clear()
       hits.remove()
     }
-  }, [routed, svg])
+  }, [routed, svg, optimizing])
 
   useLayoutEffect(() => {
     if (!active) return
@@ -382,7 +395,7 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
         <button title="기본 크기" onClick={() => setView(initial)}>{Math.round(view.zoom * 100)}%</button>
         <button title="확대" aria-label="확대" disabled={view.zoom >= (routed ? 32 : 5)} onClick={() => zoomBy(.25)}><Plus /></button>
         <span className="divider" />
-        {routed && <button title="너비에 맞추기" aria-label="너비에 맞추기" onClick={() => setView(widthView(canvas.current!))}><MoveHorizontal /></button>}
+        {routed && <button title="너비에 맞추기" aria-label="너비에 맞추기" onClick={fitWidth}><MoveHorizontal /></button>}
         <button title="화면에 맞추기" aria-label="화면에 맞추기" onClick={() => setView(initial)}><Scan /></button>
       </div>
     </div>
@@ -431,6 +444,6 @@ export default function Board({ flow, result, lines, valid, expanded, expand, ed
       <small>자동 위치 기준 10px씩 이동 · {limits}</small>
       {node.pos && <button className="link" onClick={() => edit(autoLayout(flow, node.id))}>이 노드 위치 복원</button>}
     </aside>}
-    {!valid && <span className="stale"><CircleAlert />마지막 미리보기</span>}
+    {!valid && <span className="stale">{optimizing ? <><Route />연결선 정리 중</> : <><CircleAlert />마지막 미리보기</>}</span>}
   </section>
 }

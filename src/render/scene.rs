@@ -151,6 +151,10 @@ pub(super) struct Panel {
 
 impl<'a> Scene<'a> {
     pub fn new(d: &'a Diagram) -> Self {
+        Self::preview(d, true)
+    }
+
+    pub(super) fn preview(d: &'a Diagram, refine: bool) -> Self {
         let index = |id: &str| d.nodes.iter().position(|n| n.id == id);
         let links: Vec<_> = d
             .edges
@@ -192,7 +196,7 @@ impl<'a> Scene<'a> {
                 returns: None,
             };
         }
-        let returns = layout(d, &links, &mut automatic, right);
+        let returns = layout(d, &links, &mut automatic, right, refine);
         if matches!(d.direction.as_str(), "left" | "up") {
             let end = automatic
                 .iter()

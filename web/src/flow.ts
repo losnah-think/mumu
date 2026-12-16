@@ -165,7 +165,7 @@ export async function compileFormula(source: string, variables: string): Promise
   }
 }
 
-function largeFlow(flow: string) {
+export function largeFlow(flow: string) {
   const lines = flow.split('\n')
   if (lines.length <= 40 || !/^(?:flow|workflow)(?=[\s"])/.test(lines.find(content)?.trimStart() ?? '')) return false
   // Count statements in both block syntaxes, skipping explicit links.
@@ -175,7 +175,9 @@ function largeFlow(flow: string) {
 
 let idleWorker: Worker | undefined
 
-function workerPreview(flow: string, previous: string, signal?: AbortSignal) {
+type FirstFrame = (frame: FlowPreview) => void
+
+function workerPreview(flow: string, previous: string, signal?: AbortSignal, onFirst?: FirstFrame) {
   let worker: Worker
   try {
     worker = idleWorker ?? new Worker(new URL('./flow.worker.ts', import.meta.url), { type: 'module' })
@@ -196,25 +198,40 @@ function workerPreview(flow: string, previous: string, signal?: AbortSignal) {
       else worker.terminate()
       resolve(raw)
     }
-    worker.onmessage = ({ data }) => finish(typeof data === 'string' ? data : undefined)
+    worker.onmessage = ({ data }) => {
+      if (!active) return
+      if (typeof data?.first === 'string') {
+        if (!onFirst) return
+        let frame
+        try { frame = JSON.parse(data.first) } catch { return }
+        if (!frame?.error && typeof frame?.svg === 'string' && Array.isArray(frame.diagram?.nodes) && Array.isArray(frame.diagram.edges)) {
+          onFirst(frame)
+        }
+        return
+      }
+      finish(typeof data === 'string' ? data : undefined)
+    }
     worker.onmessageerror = stop
     worker.onerror = event => { event.preventDefault(); stop() }
     signal?.addEventListener('abort', stop, { once: true })
     try {
-      worker.postMessage({ path: enginePath(), flow, previous })
+      worker.postMessage({ path: enginePath(), flow, previous, ...(onFirst && { first: true }) })
     } catch {
       stop()
     }
   })
 }
 
-export async function preview(flow: string, previous?: string, signal?: AbortSignal, load = loadEngine): Promise<Preview> {
+export async function preview(flow: string, previous?: string, signal?: AbortSignal, load = loadEngine, onFirst?: FirstFrame): Promise<Preview> {
   const format = formatOf(flow)
   if (previous && formatOf(previous) !== format) throw new Problem('같은 문법의 파일을 비교해 주세요.')
   signal?.throwIfAborted()
   let raw: string | undefined
   if (format === 'flow' && load === loadEngine && typeof Worker !== 'undefined' && typeof document !== 'undefined' && largeFlow(flow)) {
-    raw = await workerPreview(flow, previous ?? '', signal)
+    // Only large branching diagrams benefit from two routing passes. Comparisons need the final diff.
+    const decisions = /^[ \t]*(?:[^\s=]+[ \t]*=[ \t]*)?(?:decision|if|elif|while)[ \t]+/gm
+    const first = onFirst && !previous && (flow.match(decisions)?.length ?? 0) > 40 ? onFirst : undefined
+    raw = await workerPreview(flow, previous ?? '', signal, first)
     signal?.throwIfAborted()
   }
   if (raw === undefined) {

@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import {
   acceptedFiles, download, editOriginal, editorText, formatOf, formats, isExternal,
-  exchange, downloadFile, savePng, kinds, preview, Problem, readFlow, report, restoreText, sourceExtension,
+  exchange, downloadFile, savePng, kinds, largeFlow, preview, Problem, readFlow, report, restoreText, sourceExtension,
 } from './flow'
 import type { Page, ExportType, Format, Kind, Preview } from './flow'
 import Board from './Board'
@@ -27,6 +27,7 @@ import './style.css'
 
 type Panel = 'workbench' | 'reader' | 'compare' | 'syntax' | 'help' | 'pages' | 'quality' | 'ai' | 'github' | null
 type Version = { flow: string; name: string }
+type Frame = { flow: string; data: Preview }
 
 const guide = new URLSearchParams(location.search).get('guide')
 const startGuide = guide === 'formula' || guide === 'js' ? guide : undefined
@@ -41,7 +42,8 @@ function App() {
   const [saved, setSaved] = useState(flow)
   const [source, setSource] = useState<string[]>([])
   const [previous, setPrevious] = useState<Version>()
-  const [result, setResult] = useState<Preview>()
+  const [final, setFinal] = useState<Frame>()
+  const [first, setFirst] = useState<Frame>()
   const [error, setError] = useState<Problem>()
   const [pending, setPending] = useState(true)
   const [message, notify] = useState('')
@@ -55,11 +57,15 @@ function App() {
   const input = useRef<HTMLTextAreaElement>(null)
   const upload = useRef<HTMLInputElement>(null)
   const modal = useRef<HTMLDialogElement>(null)
-  const applied = useRef<Preview | null>(null)
+  const applied = useRef<Frame | null>(null)
   const format = useMemo(() => formatOf(flow), [flow])
   const ext = sourceExtension(format, fileName)
   const dirty = saved !== flow || !!book?.changed
+  const result = final?.flow === flow ? final.data : undefined
   const ready = !pending && !error && !!result
+  // A provisional layout belongs only on the canvas. Exports and edits always use the validated result.
+  const optimizing = pending && !previous && first?.flow === flow
+  const drawing = optimizing ? first.data : final?.data
   const title = (result && (isExternal(result) ? result.title : result.diagram.title)) || fileName || '새 다이어그램'
   const current = book?.index ?? 0
   const draft: Page = { ...book?.pages[current], name: book?.pages[current].name ?? title, flow, warnings: book?.pages[current].warnings ?? [], lines: source }
@@ -73,30 +79,38 @@ function App() {
   const delta = result?.changes ?? []
 
   useEffect(() => {
+    setFirst(undefined)
     // Label edits and unchanged comparison baselines already have a validated preview.
-    if (applied.current) {
-      setResult(applied.current)
-      applied.current = null
+    const validated = applied.current
+    applied.current = null
+    if (validated?.flow === flow) {
+      setFinal(validated)
       setError(undefined)
       setPending(false)
       return
     }
     const controller = new AbortController()
+    const isCurrent = () => !controller.signal.aborted && latest.current === flow
     setPending(true)
     setError(undefined)
     const timer = setTimeout(async () => {
       try {
-        const data = await preview(flow, previous?.flow, controller.signal)
-        if (!controller.signal.aborted) {
-          setResult(data)
+        const data = await preview(flow, previous?.flow, controller.signal, undefined, frame => {
+          if (isCurrent()) setFirst({ flow, data: frame })
+        })
+        if (isCurrent()) {
+          setFinal({ flow, data })
           setError(undefined)
         }
       } catch (e) {
-        if (!controller.signal.aborted) setError(report(e))
+        if (isCurrent()) setError(report(e))
       } finally {
-        if (!controller.signal.aborted) setPending(false)
+        if (isCurrent()) {
+          setFirst(undefined)
+          setPending(false)
+        }
       }
-    }, format === 'flow' ? 160 : 260)
+    }, format !== 'flow' ? 260 : largeFlow(flow) ? 20 : 160)
     return () => { clearTimeout(timer); controller.abort() }
   }, [flow, previous, epoch, format])
 
@@ -150,7 +164,7 @@ function App() {
   function changeSource(text: string) {
     const value = restoreText(flow, text)
     if (formatOf(value) !== format) {
-      setResult(undefined)
+      setFinal(undefined)
       if (previous) {
         setPrevious(undefined)
         showChanges(false)
@@ -175,7 +189,7 @@ function App() {
     setSource(lines)
     setPrevious(undefined)
     showChanges(false)
-    setResult(undefined)
+    setFinal(undefined)
     setError(undefined)
     reset(index => index + 1)
     expand(false)
@@ -208,7 +222,7 @@ function App() {
       const next = await editOriginal(flow, id, label, previous?.flow)
       if (latest.current !== flow) throw new Problem("원문이 변경되어 적용을 취소했습니다.")
       if (next.flow !== flow) {
-        applied.current = next.preview
+        applied.current = { flow: next.flow, data: next.preview }
         edit(next.flow)
       }
     })
@@ -218,7 +232,7 @@ function App() {
     if (version && formatOf(version.flow) !== format) throw new Problem('같은 문법의 파일을 비교해 주세요.')
     if (version && version.flow !== flow && format === 'flow') await preview(version.flow)
     if (ready && result && (!version || version.flow === flow)) {
-      applied.current = { ...result, changes: [] }
+      applied.current = { flow, data: { ...result, changes: [] } }
     }
     setPrevious(version)
     showChanges(!!version)
@@ -410,7 +424,7 @@ function App() {
   }
 
   const incomplete = result && (isExternal(result) ? Boolean(result.unsupported?.length) : !!structured?.unsupported.length || !!structured?.recovery)
-  const status = error ? (format === 'flow' ? '문법 오류' : '확인 필요') : busy ? '처리 중' : pending ? '확인 중' : incomplete ? '부분 표시' : structured ? '구조 문법' : format === 'flow' ? '문법 정상' : 'Rust 렌더링'
+  const status = error ? (format === 'flow' ? '문법 오류' : '확인 필요') : busy ? '처리 중' : optimizing ? '배치 최적화 중' : pending ? '확인 중' : incomplete ? '부분 표시' : structured ? '구조 문법' : format === 'flow' ? '문법 정상' : 'Rust 렌더링'
   return <>
     <header>
       <a href="https://github.com/losnah-think/mumu" target="_blank" rel="noopener noreferrer" title="MUMU · GitHub">
@@ -512,7 +526,8 @@ function App() {
                 </button>
                 {!error.line &&
                   <button className="link" onClick={() => reset(i => i + 1)}>미리보기 다시 시도</button>}
-              </> : previous && changes ? <>
+              </> : optimizing ? <p>연결선을 정리한 뒤 그림을 편집하거나 내보낼 수 있습니다.</p>
+              : previous && changes ? <>
                 <small>비교 기준 · {previous.name}</small>
                 {delta.length ? delta.map((text, i) => <p className="comparison" key={i}>{text}</p>) : <p>변경 사항 없음</p>}
               </> : warnings.length ? warnings.map((warn, i) =>
@@ -531,7 +546,7 @@ function App() {
           <SourceRange key={error.revision} flow={flow} revision={error.revision}
             initial={error.line} apply={applyLabel} jump={jump} />
         </aside>
-      </section> : result ? <Board key={epoch} flow={flow} lines={source} result={result} valid={ready} notify={notify} applyLabel={applyLabel}
+      </section> : drawing ? <Board key={epoch} flow={flow} lines={source} result={drawing} optimizing={optimizing} valid={ready} notify={notify} applyLabel={applyLabel}
         expanded={expanded} expand={() => expand(!expanded)} edit={edit} jump={jump} /> :
         <section className="board empty" role="status">{error ? '문법과 렌더링 환경을 확인해 주세요.' : formats[format] + ' 미리보기를 준비하고 있습니다.'}</section>}
     </main>

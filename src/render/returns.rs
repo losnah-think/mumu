@@ -44,12 +44,96 @@ pub(super) enum Routing {
     Network(Vec<Option<Wire>>),
 }
 
+// A rename or a new label can leave all routing inputs unchanged. Keep
+// just the last automatic spine on this worker. Text, IDs and document
+// contents are not part of the key or the cached drawing.
+#[derive(PartialEq)]
+struct Geometry {
+    nodes: Vec<(u8, i32, i32, i32)>,
+    edges: Vec<(usize, usize, i8, i32, i32)>,
+}
+
+struct Drawing {
+    pending: Option<Plan>,
+    key: Geometry,
+    boxes: Vec<Bounds>,
+    wires: Vec<Option<Wire>>,
+}
+
+thread_local! {
+    static LAST: std::cell::RefCell<Option<Drawing>> = const { std::cell::RefCell::new(None) };
+}
+
+impl Geometry {
+    fn new(d: &Diagram, links: &[Link], boxes: &[Bounds], spacing: &[i32]) -> Option<Self> {
+        if boxes.len() < 12
+            || boxes.len() > 2048
+            || links.len() > 4096
+            || d.nodes
+                .iter()
+                // Ordering requirements are checked on every edit but carry no geometry.
+                .any(|n| {
+                    n.pos.is_some() || n.properties.keys().any(|k| !k.starts_with("flow.after."))
+                })
+        {
+            return None;
+        }
+        let mut nodes = Vec::with_capacity(boxes.len());
+        for ((node, b), &space) in d.nodes.iter().zip(boxes).zip(spacing) {
+            let kind = match node.kind.as_str() {
+                "start" => 0,
+                "end" => 1,
+                "decision" => 2,
+                "task" => 3,
+                _ => return None,
+            };
+            nodes.push((kind, b.rx, b.ry, space));
+        }
+        let edges = links
+            .iter()
+            .map(|&(a, b, text)| {
+                let (width, height) = if text.is_empty() {
+                    (0, 0)
+                } else {
+                    let label = if d.nodes[a].kind == "decision" {
+                        Label::new(&guard(text), 160)
+                    } else {
+                        Label::new(text, edge_width(d.kind))
+                    };
+                    (label.w, label.h)
+                };
+                (a, b, activity::priority(text), width, height)
+            })
+            .collect();
+        Some(Self { nodes, edges })
+    }
+}
+
 pub(super) fn layout(
     d: &Diagram,
     links: &[Link],
     boxes: &mut [Bounds],
     spacing: &[i32],
+    refine: bool,
 ) -> Option<Routing> {
+    let key = Geometry::new(d, links, boxes, spacing);
+    if let Some(key) = &key
+        && let Some(wires) = LAST.with_borrow_mut(|last| {
+            let saved = last.as_mut().filter(|p| p.key == *key)?;
+            if !refine && saved.pending.is_some() {
+                return None;
+            }
+            boxes.copy_from_slice(&saved.boxes);
+            // Continue the worker's first frame instead of repeating the seed search.
+            if let Some(mut plan) = saved.pending.take() {
+                weave::refine(&mut plan, d, links, boxes, spacing, &mut saved.wires);
+                saved.boxes.copy_from_slice(boxes);
+            }
+            Some(saved.wires.clone())
+        })
+    {
+        return Some(Routing::Network(wires));
+    }
     let spine = Plan::layout(d, links, boxes, spacing);
     let movable = d.nodes.iter().all(|n| n.pos.is_none()) && links.iter().all(|(i, j, _)| i != j);
     let limit = match &spine {
@@ -72,18 +156,73 @@ pub(super) fn layout(
         if spine.is_some() {
             activity::arrange(d, links, &mut candidate, spacing);
         }
-        if let Some(mut wires) = lanes::plan(d, links, &mut candidate, limit) {
+        if let Some((mut wires, retry)) = lanes::plan(d, links, &mut candidate, limit) {
             boxes.copy_from_slice(&candidate);
             compact::pack(d, links, boxes, &mut wires);
+            if let Some(mut other) = retry {
+                let budget = weave::size(d, links, boxes, &wires);
+                for margin in [10, 8, 4] {
+                    compact::pack_with_margin(d, links, &mut candidate, &mut other, margin);
+                    let (w, h) = weave::size(d, links, &candidate, &other);
+                    if w <= budget.0 && h <= budget.1 {
+                        boxes.copy_from_slice(&candidate);
+                        wires = other;
+                        break;
+                    }
+                }
+            }
             return Some(Routing::Network(wires));
         }
     }
     let mut plan = spine?;
+    // A saved pin may be exactly on the refined drawing. Recover that
+    // network only if every pinned coordinate agrees. Otherwise preserve
+    // the existing drag and legacy-position handling in Scene.
+    if !movable
+        && plan.rows.len() > 3
+        && !plan.secondary
+        && links.iter().all(|(a, b, _)| a != b)
+        && d.nodes
+            .iter()
+            .zip(boxes.iter())
+            .any(|(n, b)| n.pos.is_some_and(|pos| pos != (b.x, b.y)))
+        && let Some(mut auto) = Plan::new(d, links, true)
+        && !auto.secondary
+    {
+        let mut candidate = boxes.to_vec();
+        auto.place(d, links, &mut candidate, spacing);
+        let mut wires = spine_wires(d, links, &candidate, &auto);
+        if wires.iter().all(Option::is_some) {
+            compact::pack(d, links, &mut candidate, &mut wires);
+            weave::refine(&mut auto, d, links, &mut candidate, spacing, &mut wires);
+            if d.nodes
+                .iter()
+                .zip(&candidate)
+                .all(|(n, b)| n.pos.is_none_or(|p| p == (b.x, b.y)))
+            {
+                boxes.copy_from_slice(&candidate);
+                return Some(Routing::Network(wires));
+            }
+        }
+    }
     if movable && plan.rows.len() > 3 {
         let mut wires = spine_wires(d, links, boxes, &plan);
         compact::pack(d, links, boxes, &mut wires);
         if !plan.secondary && wires.iter().all(Option::is_some) {
-            weave::refine(&mut plan, d, links, boxes, spacing, &mut wires);
+            if refine {
+                weave::refine(&mut plan, d, links, boxes, spacing, &mut wires);
+            }
+            if let Some(key) = key {
+                LAST.replace(Some(Drawing {
+                    pending: (!refine).then_some(plan),
+                    key,
+                    boxes: boxes.to_vec(),
+                    wires: wires.clone(),
+                }));
+            }
+            if !refine {
+                compact::pack_with_margin(d, links, boxes, &mut wires, 2);
+            }
         }
         return Some(Routing::Network(wires));
     }
@@ -350,6 +489,9 @@ impl Plan {
 }
 
 const PITCH: i32 = 18;
+// Ordinary ranks are bounded by the input size. Use the other end of
+// the rank space for the outside tracks below the last row.
+const BOTTOM: i32 = i32::MAX / 2;
 #[derive(Default)]
 struct Bends {
     gaps: BTreeMap<usize, i32>,
@@ -363,8 +505,8 @@ struct Bundle {
     // A virtual coordinate orders entries to a diamond before its exit,
     // then the corrections on that row. No pixel or text-width guesses.
     target: i32,
-    // Zero stays on one side. Negative ranks go above the start, positive
-    // ranks cross the spine in a reserved gap between consecutive rows.
+    // Zero stays on one side. Negative ranks go above the start. Interior
+    // ranks cross the spine. Ranks from BOTTOM on go around the end.
     turn: i32,
     taps: Vec<i32>,
     members: Vec<(usize, usize, Exit)>,
@@ -374,6 +516,12 @@ struct Bundle {
 }
 
 impl Bundle {
+    fn crosses_spine(&self) -> bool {
+        (1..BOTTOM).contains(&self.turn)
+    }
+    fn spine_cost(&self) -> usize {
+        usize::from(self.crosses_spine() && !self.taps.contains(&self.target))
+    }
     fn start(&self) -> i32 {
         self.taps[0]
     }
@@ -470,6 +618,7 @@ fn tracks(best: &[Bundle], rows: &mut [Row], links: &[Link]) -> (Vec<i32>, Bends
         .collect();
     tracks.sort_by_key(|b| b.turn);
     let mut caps = 0;
+    let mut bottom = tracks.iter().filter(|b| b.turn >= BOTTOM).count() as i32;
     let mut heights = BTreeMap::new();
     for b in tracks.iter().rev() {
         let pos = b.turn;
@@ -478,7 +627,11 @@ fn tracks(best: &[Bundle], rows: &mut [Row], links: &[Link]) -> (Vec<i32>, Bends
             .find(|a| a.target == b.target && a.sign != b.sign && a.taps.contains(&pos))
             .unwrap();
         let lane = next.sign * next.lane;
-        let (node, offset) = if pos < 0 {
+        let (node, offset) = if pos >= BOTTOM {
+            let offset = -(60 + bottom * PITCH);
+            bottom -= 1;
+            (rows.last().unwrap().main, offset)
+        } else if pos < 0 {
             // Clear the start marker above the first box.
             caps += 1;
             (rows[0].main, 48 + caps * PITCH)
@@ -576,17 +729,6 @@ struct Destination {
 }
 
 impl Destination {
-    fn reinsert<'a>(&'a self, sides: &mut [Vec<&'a Bundle>; 2], top: bool) {
-        for list in sides.iter_mut() {
-            list.retain(|b| b.target != self.target);
-        }
-        let (_, pair, positions) = self.best_pair(top, |side, b, _| b.best_slot(&sides[side]));
-        for i in 0..2 {
-            if !pair[i].members.is_empty() || pair[i].turn != 0 {
-                sides[i].insert(positions[i], &pair[i]);
-            }
-        }
-    }
     fn best_pair(
         &self,
         top: bool,
@@ -596,7 +738,7 @@ impl Destination {
         let mut choice = (&self.options[0], [0, 0]);
         for pair in &self.options {
             // A track between two rows crosses the approval spine once.
-            let extra = usize::from(pair[0].turn > 0);
+            let extra = usize::from(pair[0].crosses_spine());
             if extra >= price.0 && !top {
                 continue;
             }
@@ -687,7 +829,7 @@ fn destinations(rows: &[Row], links: &[Link], rank: &[i32]) -> Vec<Destination> 
 // Try either end of a shared return on the opposite side. Earlier
 // destinations take the lower top tracks so alternating pairs nest.
 // Sample at most five internal gaps between the target and nearest source.
-fn add_turns(entries: &mut [Destination], rows: &[Row], links: &[Link], rank: &[i32]) {
+fn add_turns(entries: &mut [Destination], rows: &[Row], links: &[Link], rank: &[i32], late: bool) {
     let stride = links.len().max(rows.len()) as i32 + 4;
     for d in entries {
         let mut extra = vec![];
@@ -699,12 +841,42 @@ fn add_turns(entries: &mut [Destination], rows: &[Row], links: &[Link], rank: &[
                 if end <= d.target {
                     continue;
                 }
-                let size = (end - d.target) / stride;
-                let gaps = (0..size.min(5)).map(|i| {
-                    let row = if size <= 5 { i } else { i * (size - 1) / 4 };
-                    d.target + (row + 1) * stride - 1 - d.target / stride
+                let first = (end - d.target) / stride;
+                // A direct rejection must start upwards. A correction may
+                // join a shared rail farther down, even around the end if
+                // the group has no direct rejections.
+                let last = pair[src]
+                    .members
+                    .iter()
+                    .filter(|m| rows[m.0].main == links[m.1].0)
+                    .map(|m| rank[rows[m.0].main])
+                    .min();
+                let far = last.unwrap_or_else(|| {
+                    pair[src]
+                        .members
+                        .iter()
+                        .map(|m| rank[rows[m.0].main])
+                        .max()
+                        .unwrap()
                 });
-                for y in std::iter::once(-1 - d.target).chain(gaps) {
+                let bottom = (late && last.is_none()).then_some(i32::MAX - d.target / stride);
+                let size = if late {
+                    (far - d.target) / stride
+                } else {
+                    first
+                };
+                let gaps = [(0, first), (first, size - first)]
+                    .into_iter()
+                    .flat_map(|(base, count)| {
+                        (0..count.min(5))
+                            .map(move |i| base + if count <= 5 { i } else { i * (count - 1) / 4 })
+                    })
+                    .map(|row| d.target + (row + 1) * stride - 1 - d.target / stride);
+                for y in bottom
+                    .into_iter()
+                    .chain(std::iter::once(-1 - d.target))
+                    .chain(gaps)
+                {
                     let mut twin = pair.clone();
                     twin[src].taps.retain(|&t| t != d.target);
                     for rail in &mut twin {
@@ -735,7 +907,11 @@ fn improve(
     // destination, and span in both directions. Retain only strict gains.
     for pass in 0..if automatic { 13 } else { 7 } {
         if pass == 7 {
-            add_turns(&mut entries, rows, links, rank);
+            add_turns(&mut entries, rows, links, rank, false);
+            let stride = links.len().max(rows.len()) as i32 + 4;
+            for dest in &mut entries {
+                dest.index_turns(stride);
+            }
         }
         let mut sides: [Vec<&Bundle>; 2] = Default::default();
         match pass {
@@ -754,9 +930,9 @@ fn improve(
         let mut previous = usize::MAX;
         for it in 0..8 {
             for d in &entries {
-                d.reinsert(&mut sides, pass == 7 && it == 0);
+                d.reinsert(&mut sides, pass == 7 && it == 0, pass >= 7);
             }
-            let mut total = sides[0].iter().filter(|b| b.turn > 0).count();
+            let mut total = sides[0].iter().filter(|b| b.crosses_spine()).count();
             for list in &sides {
                 for (i, outer) in list.iter().enumerate() {
                     total += list[..i]
@@ -947,7 +1123,11 @@ fn spine_wires(d: &Diagram, links: &[Link], boxes: &[Bounds], plan: &Plan) -> Ve
             let mut rail = rail;
             for &(other, before, offset) in turns {
                 let next = boxes[before];
-                let level = next.y - next.ry - offset;
+                let level = if offset < 0 {
+                    next.y + next.ry - offset
+                } else {
+                    next.y - next.ry - offset
+                };
                 points.extend([(rail, level), (rail_x(other), level)]);
                 rail = rail_x(other);
             }
@@ -1074,14 +1254,80 @@ pub(super) fn crossings(
     }
     let count = bridges.len();
     let Some(canvas) = canvas else { return count };
+    // Use 10px arcs if a compact layout contains tracks closer than 16px.
+    let narrow = bridges
+        .iter()
+        .map(|b| b.0)
+        .chain(joins.keys().map(|&(x, _)| x))
+        .collect::<BTreeSet<_>>();
+    let narrow = narrow
+        .iter()
+        .zip(narrow.iter().skip(1))
+        .any(|(&x, &y)| y - x < 16);
     for ((x, y), color) in joins {
         write!(canvas.body,r#"<circle data-flow-join="{x} {y}" cx="{x}" cy="{y}" r="4" fill="{color}" pointer-events="none"/>"#).unwrap();
     }
     let mut seen = BTreeSet::new();
     for (x, y, i, color) in bridges {
         if seen.insert((x, y)) {
-            write!(canvas.body,r##"<g data-flow-bridge="{x} {y}" data-over="{i}" transform="translate({x} {y})" pointer-events="none"><path d="M-7 0H7" stroke="#fff" stroke-width="4"/><path d="M-7 0Q0 -14 7 0" fill="none" stroke="#fff" stroke-width="6"/><path d="M-7 0Q0 -14 7 0" fill="none" stroke="{color}" stroke-width="2.2"/></g>"##).unwrap();
+            let radius = if narrow { 5 } else { 7 };
+            write!(canvas.body,r##"<g data-flow-bridge="{x} {y}" data-over="{i}" transform="translate({x} {y})" pointer-events="none"><path d="M-{radius} 0H{radius}" stroke="#fff" stroke-width="4"/><path d="M-{radius} 0Q0 -{} {radius} 0" fill="none" stroke="#fff" stroke-width="6"/><path d="M-{radius} 0Q0 -{} {radius} 0" fill="none" stroke="{color}" stroke-width="2.2"/></g>"##,2*radius,2*radius).unwrap();
         }
     }
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse;
+
+    #[test]
+    fn progressive_render_and_renames_match_a_fresh_layout() {
+        let mut source = String::from(
+            "flow \"Review\" {\ndirection down\nstart s \"Start\"\ntask edit \"Edit\"\nend done \"Done\"\n",
+        );
+        for i in 0..10 {
+            writeln!(source, "decision g{i} \"Review {i}\"").unwrap();
+        }
+        source.push_str("s -> edit\nedit -> g0\n");
+        for i in 0..10 {
+            let to = if i == 9 {
+                "done".to_string()
+            } else {
+                format!("g{}", i + 1)
+            };
+            let back = if i < 3 {
+                "edit".to_string()
+            } else {
+                format!("g{}", i - 3)
+            };
+            writeln!(
+                source,
+                "g{i} -> {to} when \"승인\"\ng{i} -> {back} when \"반려\""
+            )
+            .unwrap();
+        }
+        source.push_str("require done after g0\n}");
+        let d = parse(&source).unwrap();
+        let initial = render_preview(&d, false);
+        assert!(initial.contains("Review 8"));
+        LAST.with_borrow(|entry| assert!(entry.as_ref().unwrap().pending.is_some()));
+        let finished = render(&d);
+        LAST.with_borrow(|entry| assert!(entry.as_ref().unwrap().pending.is_none()));
+        for text in [
+            source.clone(),
+            source.replace("Review 8", "Review B"),
+            source.replace("Review 8", "A much longer department and workflow name"),
+            source.replace("g8 -> g5", "g8 -> g2"),
+            source.replace("반려", "수정 후 다시 제출"),
+        ] {
+            let d = parse(&text).unwrap();
+            let reused = render(&d);
+            LAST.take();
+            assert_eq!(reused, render(&d));
+        }
+        LAST.take();
+        assert_eq!(finished, render(&d));
+    }
 }

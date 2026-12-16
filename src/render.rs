@@ -308,6 +308,7 @@ fn layout(
     links: &[(usize, usize, &str)],
     boxes: &mut [Bounds],
     right: bool,
+    refine: bool,
 ) -> Option<returns::Routing> {
     let activity = activity::enabled(d);
     let mut children = vec![vec![]; boxes.len()];
@@ -340,7 +341,7 @@ fn layout(
         parents[b].push(a);
     }
     if activity {
-        return returns::layout(d, links, boxes, &spacing);
+        return returns::layout(d, links, boxes, &spacing, refine);
     }
     let tree = matches!(d.kind, Kind::Mindmap | Kind::Tree);
     let mut rows = if d.kind == Kind::Sequence {
@@ -1000,10 +1001,14 @@ pub(crate) fn group_geometry(d: &Diagram) -> Vec<(i32, i32, i32, i32)> {
 }
 
 pub fn render(d: &Diagram) -> String {
+    render_preview(d, true)
+}
+
+pub(super) fn render_preview(d: &Diagram, refine: bool) -> String {
     if let Some(view) = &d.view {
         return view.svg().to_owned();
     }
-    draw(d, None, &[], true)
+    draw(d, None, &[], true, refine)
 }
 
 pub(crate) fn block_grid(
@@ -1048,11 +1053,11 @@ pub(crate) fn block_grid(
 }
 
 pub(crate) fn annotated(d: &Diagram, title: Option<&str>, notes: &[&str]) -> String {
-    draw(d, title, notes, false)
+    draw(d, title, notes, false, true)
 }
 
-fn draw(d: &Diagram, title: Option<&str>, notes: &[&str], native: bool) -> String {
-    let scene = Scene::new(d);
+fn draw(d: &Diagram, title: Option<&str>, notes: &[&str], native: bool, refine: bool) -> String {
+    let scene = Scene::preview(d, refine);
     let boxes = &scene.actual;
     let links = &scene.links;
     let mut canvas = Canvas::default();
@@ -1239,7 +1244,13 @@ mod tests {
             };
             2
         ];
-        layout(&d, &[(0, 1, ""), (1, 0, ""), (0, 0, "")], &mut boxes, true);
+        layout(
+            &d,
+            &[(0, 1, ""), (1, 0, ""), (0, 0, "")],
+            &mut boxes,
+            true,
+            true,
+        );
         assert!(boxes[0].x + boxes[0].rx < boxes[1].x - boxes[1].rx);
         assert_eq!(render(&d).matches("marker-end=").count(), 3);
     }
@@ -1261,6 +1272,7 @@ mod tests {
             &d,
             &[(0, 1, ""), (1, 2, ""), (0, 3, ""), (3, 4, "")],
             &mut boxes,
+            true,
             true,
         );
         assert!(boxes[1].y + boxes[1].ry < boxes[3].y - boxes[3].ry);

@@ -337,8 +337,7 @@ fn layout(
         children[a].push(b);
         parents[b].push(a);
     }
-    if activity && let Some(plan) = returns::Plan::new(d, links) {
-        plan.place(d, links, boxes, &spacing);
+    if activity && let Some(plan) = returns::Plan::layout(d, links, boxes, &spacing) {
         return Some(plan);
     }
     if activity {

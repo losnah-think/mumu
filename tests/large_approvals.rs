@@ -213,6 +213,36 @@ fn a_hold_branch_and_nested_review_have_their_own_exits() {
         let p = path(edge(from, to));
         assert_eq!((p[1][0] - p[0][0]).signum(), side);
     }
+    // The private re-review stays within the originating approval row.
+    let coord = |id: &str, key: &str| -> i32 {
+        let tag = svg.split('<').find(|s| attr(s, "data-id") == id).unwrap();
+        attr(tag, key).parse().unwrap()
+    };
+    let x = coord("범위변경", "data-x");
+    let y = coord("범위변경", "data-y");
+    assert_ne!(x, 0);
+    assert_eq!(x, coord("재심", "data-x"));
+    assert!(
+        coord("보안", "data-y") < y
+            && y < coord("재심", "data-y")
+            && coord("재심", "data-y") < coord("소방", "data-y")
+    );
+    let pinned = source.replace('}', &format!("position 범위변경 {x} {y}\n}}"));
+    let moved = check(&pinned, 14);
+    let review = moved
+        .split('<')
+        .find(|s| attr(s, "data-id") == "재심")
+        .unwrap();
+    assert_eq!(attr(review, "data-x"), x.to_string());
+    // Files saved before local review pairs may still pin the correction
+    // in the component below the final step.
+    let legacy = source.replace('}', "position 범위변경 0 3439\n}");
+    let legacy = check(&legacy, 14);
+    let review = legacy
+        .split('<')
+        .find(|s| attr(s, "data-id") == "재심")
+        .unwrap();
+    assert_eq!(attr(review, "data-x"), "0");
     assert_eq!(
         attr(edge("설계", "대기"), "data-flow-route"),
         attr(edge("대기", "기안"), "data-flow-chain")
@@ -244,6 +274,7 @@ fn long_approval_chains_reach_actual_destinations_with_marked_intersections() {
             "prev",
             "mixed_prev",
             "cross",
+            "cross_direct",
         ];
         for (case, mode) in cases.into_iter().enumerate() {
             if n > mixed[0].len() && case < mixed.len() {
@@ -257,6 +288,10 @@ fn long_approval_chains_reach_actual_destinations_with_marked_intersections() {
                 edges += &format!("q{i} -> q{} when \"승인\"\n", i + 1);
                 // A direct return between two corrected ones used to break
                 // alternation and create an avoidable crossing.
+                if mode == "cross_direct" && i % 2 == 0 {
+                    edges += &format!("q{i} -> q{} when \"반려\"\n", i.saturating_sub(n / 2));
+                    continue;
+                }
                 if mode == "mixed_prev" && i == 9 {
                     edges += &format!("q{i} -> q8 when \"반려\"\n");
                     continue;
@@ -271,7 +306,7 @@ fn long_approval_chains_reach_actual_destinations_with_marked_intersections() {
                     let target = match mode {
                         "author" => 0,
                         "prev" | "mixed_prev" => i - 1,
-                        "cross" => i.saturating_sub(n / 2),
+                        "cross" | "cross_direct" => i.saturating_sub(n / 2),
                         _ => mixed[case][i - 1],
                     };
                     source += &format!("task r{i} \"{i}차 보완\"\n");
@@ -286,8 +321,8 @@ fn long_approval_chains_reach_actual_destinations_with_marked_intersections() {
             let chart = check(&source, n);
             let crossings = chart.matches("data-flow-bridge=").count();
             match mode {
-                "cross" => assert!(crossings <= n / 2, "{n} stages: {crossings} crossings"),
-                "author" | "direct" | "shared" | "prev" | "mixed_prev" => {
+                "author" | "direct" | "shared" | "prev" | "mixed_prev" | "cross"
+                | "cross_direct" => {
                     assert_eq!(crossings, 0, "{n} {mode}")
                 }
                 // The span-only layout needed 22, 10 and 22 crossings.

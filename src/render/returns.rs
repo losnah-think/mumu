@@ -17,6 +17,7 @@ struct Row {
     sides: [Vec<usize>; 2],
     jumps: Vec<(usize, Exit)>,
     sign: i32,
+    retry: Option<usize>,
 }
 
 impl Row {
@@ -40,15 +41,44 @@ impl Row {
 pub(super) struct Plan {
     rows: Vec<Row>,
     lanes: Vec<i32>,
-    band: Option<Band>,
+    bends: Bends,
     chains: Vec<Option<usize>>,
 }
 
 impl Plan {
-    pub(super) fn new(d: &Diagram, links: &[Link]) -> Option<Self> {
-        if !activity::enabled(d) {
-            return None;
+    pub(super) fn layout(
+        d: &Diagram,
+        links: &[Link],
+        boxes: &mut [Bounds],
+        spacing: &[i32],
+    ) -> Option<Self> {
+        let plan = Self::new(d, links, true)?;
+        plan.place(d, links, boxes, spacing);
+        // A saved position may be from before review pairs moved beside their
+        // gates. Keep the layout closest to the pins, then apply the pins in Scene.
+        if d.nodes.iter().any(|n| n.pos.is_some())
+            && let Some(old) = Self::new(d, links, false)
+        {
+            let mut legacy = boxes.to_vec();
+            old.place(d, links, &mut legacy, spacing);
+            let distance = |bs: &[Bounds]| {
+                d.nodes
+                    .iter()
+                    .zip(bs)
+                    .filter_map(|(n, b)| {
+                        let (x, y) = n.pos?;
+                        Some(u64::from(x.abs_diff(b.x)) + u64::from(y.abs_diff(b.y)))
+                    })
+                    .sum::<u64>()
+            };
+            if distance(&legacy) < distance(boxes) {
+                boxes.copy_from_slice(&legacy);
+                return Some(old);
+            }
         }
+        Some(plan)
+    }
+    fn new(d: &Diagram, links: &[Link], allow_turns: bool) -> Option<Self> {
         let n = d.nodes.len();
         let mut outgoing = vec![vec![]; n];
         let mut incoming = vec![0; n];
@@ -93,6 +123,7 @@ impl Plan {
                     sides: Default::default(),
                     jumps: vec![],
                     sign: 1,
+                    retry: None,
                 });
                 let Some(&edge) = outgoing[current].first() else {
                     break;
@@ -114,6 +145,34 @@ impl Plan {
                     loop {
                         chains[edge] = Some(first);
                         let to = links[edge].1;
+                        // Keep a private edit/review cycle beside its gate. A
+                        // shared task or external entry still needs its own row.
+                        if allow_turns
+                            && !seen[to]
+                            && incoming[to] == 2
+                            && d.nodes[to].kind == "task"
+                            && outgoing[row.main].len() == 2
+                            && row.jumps.is_empty()
+                            && exit == Exit::Right
+                            && let [next] = outgoing[to][..]
+                            && let review = links[next].1
+                            && !seen[review]
+                            && incoming[review] == 1
+                            && let [pass, retry] = outgoing[review][..]
+                            && links[retry].1 == to
+                            && seen[links[pass].1]
+                            && activity::priority(links[pass].2) < 0
+                            && activity::priority(links[retry].2) > 0
+                        {
+                            row.retry = Some(retry);
+                            row.sides[slot].extend([to, review]);
+                            row.jumps.push((pass, exit));
+                            chains[pass] = Some(pass);
+                            chains[retry] = Some(retry);
+                            seen[to] = true;
+                            seen[review] = true;
+                            break;
+                        }
                         if seen[to] || incoming[to] > 1 || outgoing[to].len() > 1 {
                             row.jumps.push((edge, exit));
                             break;
@@ -132,7 +191,8 @@ impl Plan {
         // rail router when multiple corrections enter one step or when
         // a reviewer is both an entry and an exit on the same side.
         let mut targets = BTreeSet::new();
-        if rows.iter().map(|r| r.jumps.len()).sum::<usize>() < 5
+        if rows.iter().all(|r| r.retry.is_none())
+            && rows.iter().map(|r| r.jumps.len()).sum::<usize>() < 5
             && rows.iter().flat_map(|r| &r.jumps).all(|&(k, _)| {
                 let j = links[k].1;
                 d.nodes[j].kind != "decision" && targets.insert(j)
@@ -140,11 +200,11 @@ impl Plan {
         {
             return None;
         }
-        let (lanes, band) = allocate(&mut rows, links, d);
+        let (lanes, bends) = allocate(&mut rows, links, d, allow_turns);
         Some(Self {
             rows,
             lanes,
-            band,
+            bends,
             chains,
         })
     }
@@ -174,15 +234,13 @@ impl Plan {
             .max(174)
     }
 
-    pub(super) fn place(&self, d: &Diagram, links: &[Link], boxes: &mut [Bounds], spacing: &[i32]) {
+    fn place(&self, d: &Diagram, links: &[Link], boxes: &mut [Bounds], spacing: &[i32]) {
         let column = self.column(d, links, boxes);
         let mut y = 0;
         for row in &self.rows {
             let i = row.main;
-            if let Some(band) = &self.band
-                && band.before == i
-            {
-                y += band.tracks.len() as i32 * PITCH + 24;
+            if let Some(count) = self.bends.gaps.get(&i) {
+                y += count * PITCH + 24;
             }
             let b = &mut boxes[i];
             b.x = 0;
@@ -199,6 +257,9 @@ impl Plan {
                     node.x = sign * column;
                     node.y = offset + node.ry;
                     offset += 2 * node.ry + spacing[j].max(38);
+                    if row.retry.is_some() && d.nodes[j].kind == "decision" {
+                        offset += 36;
+                    }
                     if d.nodes[j].kind == "end" {
                         offset += 44;
                     }
@@ -214,10 +275,12 @@ impl Plan {
 }
 
 const PITCH: i32 = 18;
-struct Band {
-    before: usize,
-    // Edge -> (lane on the destination side, distance above the next gate)
-    tracks: BTreeMap<usize, (i32, i32)>,
+#[derive(Default)]
+struct Bends {
+    gaps: BTreeMap<usize, i32>,
+    // For each route that changes sides: the destination rail, the node
+    // below the horizontal leg and the distance above its top.
+    tracks: BTreeMap<usize, (i32, usize, i32)>,
 }
 
 #[derive(Default, Clone)]
@@ -225,6 +288,9 @@ struct Bundle {
     // A virtual coordinate orders entries to a diamond before its exit,
     // then the corrections on that row. No pixel or text-width guesses.
     target: i32,
+    // Zero stays on one side. Negative ranks go above the start, positive
+    // ranks cross the spine in a reserved gap between consecutive rows.
+    turn: i32,
     taps: Vec<i32>,
     members: Vec<(usize, usize, Exit)>,
     fixed: i32,
@@ -251,25 +317,30 @@ impl Bundle {
     // Moving the bundle past another rail exchanges the two directed
     // costs. Scan every possible depth in one pass, from inside to out.
     fn best_slot(&self, rails: &[&Self]) -> (usize, usize) {
-        if self.members.is_empty() {
+        if self.members.is_empty() && self.turn == 0 {
             return (0, 0);
         }
-        let mut cost: usize = rails.iter().map(|r| r.cuts(self)).sum();
-        let mut best = (cost, 0);
+        let (mut inside, mut delta) = (0usize, 0isize);
+        let mut best = (0, 0);
         for (i, r) in rails.iter().enumerate() {
-            cost = cost - r.cuts(self) + self.cuts(r);
-            if cost < best.0 {
-                best = (cost, i + 1);
+            if r.end() <= self.start() || self.end() <= r.start() {
+                continue;
+            }
+            let cuts = r.cuts(self);
+            inside += cuts;
+            delta += self.cuts(r) as isize - cuts as isize;
+            if delta < best.0 {
+                best = (delta, i + 1);
             }
         }
-        best
+        (inside - best.0.unsigned_abs(), best.1)
     }
 }
 
-fn allocate(rows: &mut [Row], links: &[Link], d: &Diagram) -> (Vec<i32>, Option<Band>) {
+fn allocate(rows: &mut [Row], links: &[Link], d: &Diagram, allow_turns: bool) -> (Vec<i32>, Bends) {
     let n = d.nodes.len();
     // Leave enough virtual positions between rows for one track per edge.
-    let stride = links.len() as i32 + 4;
+    let stride = links.len().max(rows.len()) as i32 + 4;
     let mut rank = vec![0; n];
     for (r, row) in rows.iter().enumerate() {
         rank[row.main] = stride * r as i32;
@@ -302,75 +373,42 @@ fn allocate(rows: &mut [Row], links: &[Link], d: &Diagram) -> (Vec<i32>, Option<
             b.taps.extend_from_slice(&free.taps[1..]);
         }
     }
-    let mut groups: Vec<_> = groups.into_values().collect();
-    for b in &mut groups {
+    let mut best: Vec<_> = groups.into_values().collect();
+    for b in &mut best {
         b.taps.sort_unstable();
     }
-    let mut best = groups.clone();
     let original = assign(&mut best);
-    let score = if original > 0 {
-        improve(&mut best, original, rows, links, &rank)
-    } else {
-        0
-    };
-    let mut band = None;
-    // When many independent returns alternate, keeping every path on one
-    // side forces a quadratic number of crossings. Try changing sides in
-    // the busiest gap, in reverse destination order. Accept the alternative
-    // only if its actual intersection cost (including the spine) is lower.
-    if original >= 6 && score > 1 && d.nodes.iter().all(|n| n.pos.is_none()) {
-        let can_split = |b: &Bundle, cut: i32| {
-            b.fixed == 0
-                && b.taps.len() == 2
-                && b.start() < cut
-                && cut <= b.end()
-                && rank[links[b.members[0].1].1] == b.start()
+    if original > 0 {
+        improve(&mut best, original, rows, links, &rank, allow_turns);
+    }
+    let mut bends = Bends::default();
+    // A pair of rails shares a unique turn rank. The half containing
+    // the destination sets the arrival lane, the other owns the detour.
+    let mut tracks: Vec<_> = best
+        .iter()
+        .filter(|b| b.turn != 0 && b.taps.contains(&b.target))
+        .collect();
+    tracks.sort_by_key(|b| b.turn);
+    let mut caps = 0;
+    let mut heights = BTreeMap::new();
+    for b in tracks.iter().rev() {
+        let (pos, lane) = (b.turn, b.sign * b.lane);
+        let (node, offset) = if pos < 0 {
+            // Clear the start marker above the first box.
+            caps += 1;
+            (rows[0].main, 48 + caps * PITCH)
+        } else {
+            let node = rows[(pos / stride + 1) as usize].main;
+            let count = bends.gaps.entry(node).or_default();
+            *count += 1;
+            (node, 24 + *count * PITCH)
         };
-        let gap = rows
-            .windows(2)
-            .filter(|w| {
-                links
-                    .iter()
-                    .any(|&(i, j, _)| i == w[0].main && j == w[1].main)
-            })
-            .map(|w| w[1].main)
-            .max_by_key(|&i| groups.iter().filter(|g| can_split(g, rank[i])).count());
-        if let Some(before) = gap {
-            let cut = rank[before];
-            let mut split = vec![];
-            groups.sort_by_key(|b| b.start());
-            for b in &mut groups {
-                if !can_split(b, cut) {
-                    continue;
-                }
-                let turn = cut - 1 - split.len() as i32;
-                split.push(Bundle {
-                    taps: vec![b.start(), turn],
-                    members: b.members.clone(),
-                    fixed: -1,
-                    ..Bundle::default()
-                });
-                b.taps[0] = turn;
-                b.fixed = 1;
-            }
-            let count = split.len();
-            if count > 0 && count < score {
-                // The destination half is the only forced left segment
-                // of an otherwise rightward, single-return branch.
-                groups.extend(split);
-                if assign(&mut groups) + count < score {
-                    let mut tracks = BTreeMap::new();
-                    groups.retain(|b| {
-                        if b.fixed == -1 && b.members.len() == 1 && b.members[0].2 == Exit::Right {
-                            tracks.insert(b.members[0].1, (-b.lane, 24 + (cut - b.end()) * PITCH));
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                    best = groups;
-                    band = Some(Band { before, tracks });
-                }
+        heights.insert(pos, (lane, node, offset));
+    }
+    for b in &best {
+        if b.turn != 0 && !b.taps.contains(&b.target) {
+            for &(_, edge, _) in &b.members {
+                bends.tracks.insert(edge, heights[&b.turn]);
             }
         }
     }
@@ -383,7 +421,7 @@ fn allocate(rows: &mut [Row], links: &[Link], d: &Diagram) -> (Vec<i32>, Option<
             }
         }
     }
-    (lanes, band)
+    (lanes, bends)
 }
 
 fn assign(groups: &mut [Bundle]) -> usize {
@@ -451,26 +489,38 @@ struct Destination {
 }
 
 impl Destination {
-    fn reinsert<'a>(&'a self, sides: &mut [Vec<&'a Bundle>; 2]) {
+    fn reinsert<'a>(&'a self, sides: &mut [Vec<&'a Bundle>; 2], top: bool) {
         for list in sides.iter_mut() {
             list.retain(|b| b.target != self.target);
         }
-        let mut price = usize::MAX;
+        let mut price = (usize::MAX, usize::MAX);
         let mut choice = (&self.options[0], [0, 0]);
         for pair in &self.options {
+            // A track between two rows crosses the approval spine once.
+            let extra = usize::from(pair[0].turn > 0);
+            if extra >= price.0 && !top {
+                continue;
+            }
             let left = pair[0].best_slot(&sides[0]);
+            if left.0 + extra > price.0 {
+                continue;
+            }
             let right = pair[1].best_slot(&sides[1]);
-            if left.0 + right.0 < price {
-                price = left.0 + right.0;
+            let cost = (
+                left.0 + right.0 + extra,
+                usize::from((pair[0].turn < 0) != top),
+            );
+            if cost < price {
+                price = cost;
                 choice = (pair, [left.1, right.1]);
-                if price == 0 {
+                if price == (0, 0) {
                     break;
                 }
             }
         }
         let (pair, positions) = choice;
         for i in 0..2 {
-            if !pair[i].members.is_empty() {
+            if !pair[i].members.is_empty() || pair[i].turn != 0 {
                 sides[i].insert(positions[i], &pair[i]);
             }
         }
@@ -536,19 +586,59 @@ fn destinations(rows: &[Row], links: &[Link], rank: &[i32]) -> Vec<Destination> 
         .collect()
 }
 
+// Try either end of a shared return on the opposite side. Earlier
+// destinations take the lower top tracks so alternating pairs nest.
+// Sample at most five internal gaps between the target and nearest source.
+fn add_turns(entries: &mut [Destination], rows: &[Row], links: &[Link], rank: &[i32]) {
+    let stride = links.len().max(rows.len()) as i32 + 4;
+    for d in entries {
+        let mut extra = vec![];
+        for pair in &d.options {
+            for src in 0..2 {
+                let Some(end) = pair[src].members.iter().map(|m| rank[rows[m.0].main]).min() else {
+                    continue;
+                };
+                if end <= d.target {
+                    continue;
+                }
+                let size = (end - d.target) / stride;
+                let gaps = (0..size.min(5)).map(|i| {
+                    let row = if size <= 5 { i } else { i * (size - 1) / 4 };
+                    d.target + (row + 1) * stride - 1 - d.target / stride
+                });
+                for y in std::iter::once(-1 - d.target).chain(gaps) {
+                    let mut twin = pair.clone();
+                    twin[src].taps.retain(|&t| t != d.target);
+                    for rail in &mut twin {
+                        rail.taps.push(y);
+                        rail.taps.sort_unstable();
+                        rail.turn = y;
+                    }
+                    extra.push(twin);
+                }
+            }
+        }
+        d.options.extend(extra);
+    }
+}
+
 fn improve(
     groups: &mut Vec<Bundle>,
     initial: usize,
     rows: &[Row],
     links: &[Link],
     rank: &[i32],
-) -> usize {
+    automatic: bool,
+) {
     let mut entries = destinations(rows, links, rank);
     let mut score = initial;
     let mut best = None;
     // Seed the search with the old arrangement, then sweep by origin,
     // destination, and span in both directions. Retain only strict gains.
-    for pass in 0..7 {
+    for pass in 0..if automatic { 13 } else { 7 } {
+        if pass == 7 {
+            add_turns(&mut entries, rows, links, rank);
+        }
         let mut sides: [Vec<&Bundle>; 2] = Default::default();
         match pass {
             0 => {
@@ -556,19 +646,19 @@ fn improve(
                     sides[usize::from(b.sign > 0)].push(b);
                 }
             }
-            1 => entries.sort_by_key(|d| d.last),
-            2 => entries.sort_by_key(|d| d.target),
-            3 => entries.sort_by_key(|d| -(d.last - d.target).abs()),
-            4 => entries.sort_by_key(|d| -d.target),
-            5 => entries.sort_by_key(|d| -d.last),
+            1 | 8 => entries.sort_by_key(|d| d.last),
+            2 | 7 => entries.sort_by_key(|d| d.target),
+            3 | 9 => entries.sort_by_key(|d| -(d.last - d.target).abs()),
+            4 | 10 => entries.sort_by_key(|d| -d.target),
+            5 | 11 => entries.sort_by_key(|d| -d.last),
             _ => entries.sort_by_key(|d| (d.last - d.target).abs()),
         }
         let mut previous = usize::MAX;
-        for _ in 0..8 {
+        for it in 0..8 {
             for d in &entries {
-                d.reinsert(&mut sides);
+                d.reinsert(&mut sides, pass == 7 && it == 0);
             }
-            let mut total = 0;
+            let mut total = sides[0].iter().filter(|b| b.turn > 0).count();
             for list in &sides {
                 for (i, outer) in list.iter().enumerate() {
                     total += list[..i]
@@ -576,6 +666,12 @@ fn improve(
                         .map(|inner| outer.cuts(inner))
                         .sum::<usize>();
                 }
+            }
+            // Remove equally good but unnecessary detours after seeding
+            // the first nested layout, including its zero-crossing case.
+            if pass == 7 && it == 0 {
+                previous = total;
+                continue;
             }
             if total < score {
                 score = total;
@@ -594,7 +690,6 @@ fn improve(
         number_lanes(&mut better, true);
         *groups = better;
     }
-    score
 }
 
 // Equal crossing costs in both directions allow a rail to fill a gap
@@ -635,14 +730,9 @@ pub(super) fn wires(d: &Diagram, scene: &Scene, boxes: &[Bounds]) -> Vec<Option<
     let mut result: Vec<Option<Wire>> = (0..links.len()).map(|_| None).collect();
     // Leave a guard-sized gutter before the first through line on each side.
     let mut extent = [0; 2];
-    for (i, b) in boxes.iter().enumerate() {
+    for b in boxes {
         for (k, sign) in [-1, 1].into_iter().enumerate() {
-            let margin = if d.nodes[i].kind == "decision" {
-                210
-            } else {
-                40
-            };
-            extent[k] = extent[k].max(sign * b.x + b.rx + margin);
+            extent[k] = extent[k].max(sign * b.x + b.rx + 40);
         }
     }
     for (e, &(i, _, text)) in links.iter().enumerate() {
@@ -650,6 +740,34 @@ pub(super) fn wires(d: &Diagram, scene: &Scene, boxes: &[Bounds]) -> Vec<Option<
             let side = plan.lanes[e].signum();
             let x = &mut extent[usize::from(side > 0)];
             *x = (*x).max(side * boxes[i].x + boxes[i].rx + 156);
+        }
+    }
+    for row in &plan.rows {
+        if d.nodes[row.main].kind == "decision" {
+            let b = boxes[row.main];
+            for (k, sign) in [-1, 1].into_iter().enumerate() {
+                extent[k] = extent[k].max(sign * b.x + b.rx + 210);
+            }
+        }
+        if let Some(retry) = row.retry {
+            let (i, j, text) = links[retry];
+            let a = boxes[i];
+            let b = boxes[j];
+            let sign = row.sign;
+            let start = a.x + sign * a.rx;
+            let end = b.x + sign * b.rx;
+            let label_width = Label::new(&guard(text), 160)
+                .styled(&d.nodes[i], "arrow.")
+                .w;
+            let x = sign * ((start * sign + label_width + 28).max(end * sign + 32));
+            let limit = &mut extent[usize::from(sign > 0)];
+            *limit = (*limit).max(x * sign + PITCH);
+            result[retry] = Some(Wire {
+                points: vec![(start, a.y), (x, a.y), (x, b.y), (end, b.y)],
+                label: ((start + x) / 2, a.y),
+                chain: Some(retry),
+                color: "#975027",
+            });
         }
     }
     let mut used = vec![[false; 2]; d.nodes.len()];
@@ -673,10 +791,9 @@ pub(super) fn wires(d: &Diagram, scene: &Scene, boxes: &[Bounds]) -> Vec<Option<
             let sign = lane.signum();
             let rail_x = |l: i32| l.signum() * (extent[usize::from(l > 0)] + PITCH * (l.abs() - 1));
             let rail = rail_x(lane);
-            let turn = plan.band.as_ref().and_then(|band| {
-                let &(other, offset) = band.tracks.get(&k)?;
-                let next = boxes[band.before];
-                Some((rail_x(other), next.y - next.ry - offset))
+            let turn = plan.bends.tracks.get(&k).map(|&(other, before, offset)| {
+                let next = boxes[before];
+                (rail_x(other), next.y - next.ry - offset)
             });
             let arrival = if turn.is_some() { -sign } else { sign };
             // A free side vertex accepts the wire directly. Otherwise
@@ -687,7 +804,7 @@ pub(super) fn wires(d: &Diagram, scene: &Scene, boxes: &[Bounds]) -> Vec<Option<
             } else {
                 (b.x + arrival * b.rx, b.y)
             };
-            let (mut points, label) = if exit == Exit::Down {
+            let (mut points, label) = if exit == Exit::Down || row.retry.is_some() {
                 let bottom = a.y + a.ry;
                 let drop = Label::new(&guard(text), 160)
                     .styled(&d.nodes[i], "arrow.")

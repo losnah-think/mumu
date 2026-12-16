@@ -38,7 +38,49 @@ impl Row {
     }
 }
 
+pub(super) enum Routing {
+    Spine(Plan),
+    Network(Vec<Option<Wire>>),
+}
+
+pub(super) fn layout(
+    d: &Diagram,
+    links: &[Link],
+    boxes: &mut [Bounds],
+    spacing: &[i32],
+) -> Option<Routing> {
+    let spine = Plan::layout(d, links, boxes, spacing);
+    let movable = d.nodes.iter().all(|n| n.pos.is_none()) && links.iter().all(|(i, j, _)| i != j);
+    let limit = match &spine {
+        Some(plan) if plan.secondary && movable => {
+            let paths = spine_wires(d, links, boxes, plan);
+            crossings(None, &paths, links)
+        }
+        Some(_) => 0,
+        None => {
+            activity::arrange(d, links, boxes, spacing);
+            if movable && lanes::needed(d, links) {
+                usize::MAX
+            } else {
+                0
+            }
+        }
+    };
+    if limit > 0 {
+        let mut candidate = boxes.to_vec();
+        if spine.is_some() {
+            activity::arrange(d, links, &mut candidate, spacing);
+        }
+        if let Some(wires) = lanes::plan(d, links, &mut candidate, limit) {
+            boxes.copy_from_slice(&candidate);
+            return Some(Routing::Network(wires));
+        }
+    }
+    spine.map(Routing::Spine)
+}
+
 pub(super) struct Plan {
+    secondary: bool,
     rows: Vec<Row>,
     lanes: Vec<i32>,
     bends: Bends,
@@ -100,6 +142,7 @@ impl Plan {
         // Reserve the approval spine first. The side of each row holds
         // its correction steps up to (but excluding) the first shared step.
         let mut seen = vec![false; n];
+        let mut secondary = false;
         let mut rows = Vec::new();
         let mut chains = vec![None; links.len()];
         let start = d
@@ -113,6 +156,12 @@ impl Plan {
         {
             if seen[root] {
                 continue;
+            }
+            if !rows.is_empty() && !secondary {
+                secondary = outgoing
+                    .iter()
+                    .enumerate()
+                    .any(|(k, edges)| !seen[k] && edges.len() > 1);
             }
             let base = rows.len();
             let mut current = root;
@@ -202,6 +251,7 @@ impl Plan {
         }
         let (lanes, bends) = allocate(&mut rows, links, d, allow_turns);
         Some(Self {
+            secondary,
             rows,
             lanes,
             bends,
@@ -715,6 +765,7 @@ fn number_lanes(groups: &mut [Bundle], compact: bool) {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Wire {
     pub points: Vec<Point>,
     pub label: Point,
@@ -723,10 +774,14 @@ pub(super) struct Wire {
 }
 
 pub(super) fn wires(d: &Diagram, scene: &Scene, boxes: &[Bounds]) -> Vec<Option<Wire>> {
-    let links = &scene.links;
-    let Some(plan) = &scene.returns else {
-        return vec![];
-    };
+    match &scene.returns {
+        Some(Routing::Network(network)) => network.clone(),
+        Some(Routing::Spine(plan)) => spine_wires(d, &scene.links, boxes, plan),
+        None => vec![],
+    }
+}
+
+fn spine_wires(d: &Diagram, links: &[Link], boxes: &[Bounds], plan: &Plan) -> Vec<Option<Wire>> {
     let mut result: Vec<Option<Wire>> = (0..links.len()).map(|_| None).collect();
     // Leave a guard-sized gutter before the first through line on each side.
     let mut extent = [0; 2];
@@ -909,7 +964,11 @@ pub(super) fn wires(d: &Diagram, scene: &Scene, boxes: &[Bounds]) -> Vec<Option<
 
 // Draw a dot only at a shared tail. A different destination always passes
 // over the vertical wire with an insulated arc, never a junction.
-pub(super) fn crossings(canvas: &mut Canvas, wires: &[Option<Wire>], links: &[Link]) {
+pub(super) fn crossings(
+    canvas: Option<&mut Canvas>,
+    wires: &[Option<Wire>],
+    links: &[Link],
+) -> usize {
     let mut joins = BTreeMap::new();
     let mut bridges = BTreeSet::new();
     for (i, a) in wires.iter().enumerate() {
@@ -929,6 +988,9 @@ pub(super) fn crossings(canvas: &mut Canvas, wires: &[Option<Wire>], links: &[Li
                 for (u, v) in a.points.windows(2).rev().zip(b.points.windows(2).rev()) {
                     if u[0] == v[0] {
                         continue;
+                    }
+                    if u[1] == *a.points.last().unwrap() {
+                        break;
                     }
                     if (u[0].1 == v[0].1
                         && (u[0].0 - u[1].0).signum() != (v[0].0 - v[1].0).signum())
@@ -957,6 +1019,8 @@ pub(super) fn crossings(canvas: &mut Canvas, wires: &[Option<Wire>], links: &[Li
             }
         }
     }
+    let count = bridges.len();
+    let Some(canvas) = canvas else { return count };
     for ((x, y), color) in joins {
         write!(canvas.body,r#"<circle data-flow-join="{x} {y}" cx="{x}" cy="{y}" r="4" fill="{color}" pointer-events="none"/>"#).unwrap();
     }
@@ -966,4 +1030,5 @@ pub(super) fn crossings(canvas: &mut Canvas, wires: &[Option<Wire>], links: &[Li
             write!(canvas.body,r##"<g data-flow-bridge="{x} {y}" data-over="{i}" transform="translate({x} {y})" pointer-events="none"><path d="M-7 0H7" stroke="#fff" stroke-width="4"/><path d="M-7 0Q0 -14 7 0" fill="none" stroke="#fff" stroke-width="6"/><path d="M-7 0Q0 -14 7 0" fill="none" stroke="{color}" stroke-width="2.2"/></g>"##).unwrap();
         }
     }
+    count
 }

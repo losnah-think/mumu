@@ -1,6 +1,7 @@
 //! Local templates compile to ordinary .flow. A template and its inputs are
 //! never embedded in the result. All output is validated by the normal parser.
 mod expr;
+mod javascript;
 use crate::parser;
 use serde_json::{Map, Value};
 
@@ -88,6 +89,10 @@ impl Template {
         } else {
             natural(source)?
         };
+        self.apply(line, op, &values)
+    }
+
+    fn apply(&mut self, line: usize, op: &str, values: &[Value]) -> Result<(), String> {
         let args: Vec<_> = values.iter().map(expr::display).collect();
         let args = args.as_slice();
         if matches!(op, "입력" | "변수") {
@@ -165,6 +170,23 @@ impl Template {
             ("흐름", _) => return Err("흐름 제목은 한 번만 지정하세요.".into()),
             _ => return Err(format!("‘{op}’ 함수 이름과 인수 개수를 확인하세요.")),
         };
+        self.node(
+            line,
+            kind,
+            id,
+            label,
+            kind == "start" || kind == "task" && args.len() < 3,
+        )
+    }
+
+    fn node(
+        &mut self,
+        line: usize,
+        kind: &str,
+        id: &str,
+        label: &str,
+        link_next: bool,
+    ) -> Result<(), String> {
         self.nodes
             .push((line, format!("    {kind} {} {}", name(id)?, quote(label))));
         if let Some(from) = self.pending.take()
@@ -172,8 +194,15 @@ impl Template {
         {
             self.edge(line, &from, id, "")?;
         }
-        if !self.explicit && (kind == "start" || kind == "task" && args.len() < 3) {
-            self.pending = Some(id.clone());
+        if !self.explicit && link_next {
+            self.pending = Some(id.to_owned());
+        }
+        Ok(())
+    }
+
+    fn limits(&self) -> Result<(), String> {
+        if self.nodes.len() > 257 || self.edges.len() > 512 || self.vars.len() > 256 {
+            return Err("단계 256개, 연결 512개, 변수 256개까지 허용합니다.".into());
         }
         Ok(())
     }
@@ -192,34 +221,39 @@ pub(crate) fn compile_with_inputs(
     }
     let inputs: Values =
         serde_json::from_str(variables).map_err(|_| "외부 값에는 JSON 객체를 입력하세요.")?;
-    let rows = source.trim_start_matches('\u{feff}').lines().map(str::trim);
-    // In explicit graph mode, declaring nodes never implies a link.
-    let explicit = rows.clone().any(|s| {
-        s.strip_prefix('=')
-            .and_then(|s| s.split_once('('))
-            .is_some_and(|(f, _)| f.trim() == "연결")
-    });
+    let source = source.trim_start_matches('\u{feff}');
     let mut t = Template {
         inputs,
-        explicit,
         ..Default::default()
     };
-    let mut last = 1;
-    for (i, line) in rows.enumerate() {
-        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
-            continue;
+    let object = javascript::matches(source);
+    let last = if object {
+        javascript::compile(source, &mut t)?
+    } else {
+        let rows = source.lines().map(str::trim);
+        // In explicit graph mode, declaring nodes never implies a link.
+        t.explicit = rows.clone().any(|s| {
+            s.strip_prefix('=')
+                .and_then(|s| s.split_once('('))
+                .is_some_and(|(f, _)| f.trim() == "연결")
+        });
+        let mut last = 1;
+        for (i, line) in rows.enumerate() {
+            if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+                continue;
+            }
+            last = i + 1;
+            t.statement(last, line)
+                .and_then(|_| t.limits())
+                .map_err(|e| format!("{last}행 · {e}"))?;
         }
-        last = i + 1;
-        t.statement(last, line)
-            .map_err(|e| format!("{last}행 · {e}"))?;
-        if t.nodes.len() > 257 || t.edges.len() > 512 || t.vars.len() > 256 {
-            return Err(format!(
-                "{last}행 · 단계 256개, 연결 512개, 변수 256개까지 허용합니다."
-            ));
-        }
-    }
+        last
+    };
     if let Some(key) = t.inputs.keys().next() {
-        return Err(format!("‘{key}’은 =입력으로 선언되지 않은 외부 값입니다."));
+        let declaration = if object { "inputs" } else { "=입력" };
+        return Err(format!(
+            "‘{key}’은 {declaration}에 선언되지 않은 외부 값입니다."
+        ));
     }
     if t.nodes.len() < 2 {
         return Err("흐름 제목과 단계를 적어 주세요.".into());

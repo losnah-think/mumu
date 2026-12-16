@@ -1,6 +1,7 @@
 mod activity;
 mod annotations;
 mod containers;
+mod lanes;
 mod links;
 pub(crate) mod mermaid;
 mod returns;
@@ -306,7 +307,7 @@ fn layout(
     links: &[(usize, usize, &str)],
     boxes: &mut [Bounds],
     right: bool,
-) -> Option<returns::Plan> {
+) -> Option<returns::Routing> {
     let activity = activity::enabled(d);
     let mut children = vec![vec![]; boxes.len()];
     let mut parents = vec![vec![]; boxes.len()];
@@ -337,12 +338,8 @@ fn layout(
         children[a].push(b);
         parents[b].push(a);
     }
-    if activity && let Some(plan) = returns::Plan::layout(d, links, boxes, &spacing) {
-        return Some(plan);
-    }
     if activity {
-        activity::arrange(d, links, boxes, &spacing);
-        return None;
+        return returns::layout(d, links, boxes, &spacing);
     }
     let tree = matches!(d.kind, Kind::Mindmap | Kind::Tree);
     let mut rows = if d.kind == Kind::Sequence {
@@ -767,7 +764,7 @@ impl Canvas {
             }
         }
         if self.routes.is_none() && !wires.is_empty() {
-            returns::crossings(self, &wires, links);
+            returns::crossings(Some(self), &wires, links);
         }
         for (text, x, y, i) in captions {
             self.badge(text, x, y, edge_width(d.kind), false, &d.nodes[i]);

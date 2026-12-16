@@ -376,3 +376,81 @@ fn aligned_side_decision_and_three_way_retry_clear_their_nodes() {
     assert_eq!(route[0], [x + w / 2, y + h]);
     assert!(route[1][1] > route[0][1]);
 }
+
+#[test]
+fn seven_outputs_share_diamond_vertices_without_sharing_lines() {
+    let mut source = String::from(
+        "flow \"Dispatch\" {\n start s \"Open\"\n decision d \"Route\"\n task j \"Merge\"\n end z \"Done\"\n s -> d\n j -> z\n",
+    );
+    for i in 1..=7 {
+        source.push_str(&format!(
+            " task t{i} \"Region {i}\"\n d -> t{i} when \"area {i}\"\n t{i} -> j\n"
+        ));
+    }
+    source.push('}');
+    let diagram = parse(&source).unwrap();
+    let report = audit(&diagram, "showcase").unwrap();
+    assert_eq!(report["passed"], true, "{report}");
+    let svg = render(&diagram);
+    let diamond = svg.split('<').find(|s| attr(s, "data-id") == "d").unwrap();
+    let mut routes = HashSet::new();
+    for tag in svg.split('<').filter(|s| s.contains("data-flow-route=")) {
+        let index = attr(tag, "data-flow-route").parse::<usize>().unwrap();
+        assert!(routes.insert(index));
+        let edge = &diagram.edges[index];
+        assert_eq!(attr(tag, "data-flow-from"), edge.from);
+        assert_eq!(attr(tag, "data-flow-to"), edge.to);
+        let points = path(tag);
+        if edge.from == "d" {
+            assert!(at_port(diamond, points[0]));
+        }
+        if edge.to == "d" {
+            assert!(at_port(diamond, *points.last().unwrap()));
+        }
+    }
+    assert_eq!(routes.len(), 16);
+    assert!(!svg.contains("data-flow-bridge="));
+    let repeated = parse(&source.replace("area 2", "area 1")).unwrap();
+    let report = audit(&repeated, "showcase").unwrap();
+    assert_eq!(report["passed"], false);
+    assert!(
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "branch")
+    );
+}
+
+#[test]
+fn bidirectional_retry_and_parallel_steps_keep_separate_tracks() {
+    let source = r#"flow "Review" {
+        start s "Open"
+        task a "Review"
+        task b "Record"
+        decision d "More work?"
+        task t "Revise"
+        end z "Archive"
+        s -> a
+        s -> b
+        a -> d
+        d -> t when "yes"
+        t -> d
+        d -> z when "no"
+        b -> z
+    }"#;
+    let diagram = parse(source).unwrap();
+    let report = audit(&diagram, "showcase").unwrap();
+    assert_eq!(report["passed"], true, "{report}");
+    assert_eq!(report["coverage"]["bridges"], 0);
+    let svg = render(&diagram);
+    assert_eq!(svg.matches("data-flow-route=").count(), 7);
+    let leg = |a: &str, b: &str| {
+        path(
+            svg.split('<')
+                .find(|s| attr(s, "data-flow-from") == a && attr(s, "data-flow-to") == b)
+                .unwrap(),
+        )
+    };
+    assert_ne!(&leg("d", "t")[0], leg("t", "d").last().unwrap());
+}

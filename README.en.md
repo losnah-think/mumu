@@ -10,6 +10,8 @@ MUMU is an open-source diagram editor and [agent skill](skills/mumu/SKILL.md). W
 
 Open [the formula example](https://losnah-think.github.io/mumu/?guide=formula) and enter `80000` in the amount field (금액). The reviewer changes from team lead to staff. `IF` selects a label, while `=분기` draws both routes. **그림 보기** shows the diagram. Save the template with **.mumu 저장** before applying the generated Flow to a new page with **새 페이지에 적용**.
 
+You can also [try a JavaScript object](https://losnah-think.github.io/mumu/?guide=js) or write strict JSON. Define `inputs`, compute `vars` and connect `steps` with `branches` and `next`. Use `links` for explicit connections. [Examples and field reference in Korean](docs/javascript.md). Templates are data. MUMU never executes JavaScript.
+
 The [Korean syntax guide](docs/formulas.md) covers one-step-per-line workflows, formulas and typed inputs. The editor computes locally. The downloaded template keeps the defaults. Values shown in the resulting diagram also appear in the generated Flow.
 
 ```sh

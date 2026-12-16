@@ -64,6 +64,7 @@ dialog.tools.syntax-dialog { width: min(960px, calc(100% - 24px)); max-height: 9
 }
 @media (max-width: 520px) {
   .guide-modes { display: grid; grid-template-columns: 1fr 1fr }
+  .guide-modes button:last-child { grid-column: 1 / -1 }
 }
 
 .guide-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(146px,100%),1fr)); gap: 8px }

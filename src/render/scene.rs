@@ -7,7 +7,7 @@ pub(super) struct Scene<'a> {
     pub actual: Vec<Bounds>,
     pub panels: Vec<Panel>,
     pub right: bool,
-    pub returns: Option<returns::Plan>,
+    pub returns: Option<returns::Routing>,
 }
 
 pub(super) struct Caption {

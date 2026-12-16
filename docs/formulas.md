@@ -1,6 +1,6 @@
 # 한글로 적고, 값이 달라지면 수식으로 바꾸기
 
-[편집기에서 직접 해 보기](https://losnah-think.github.io/mumu/?guide=formula) · [한글 예제](../examples/formulas/simple.mumu) · [수식 예제](../examples/formulas/purchase.mumu) · [외부 입력](../examples/formulas/inputs.json)
+[편집기에서 직접 해 보기](https://losnah-think.github.io/mumu/?guide=formula) · [한글 예제](../examples/formulas/simple.mumu) · [수식 예제](../examples/formulas/purchase.mumu) · [외부 입력](../examples/formulas/inputs.json) · [JavaScript 객체와 JSON](javascript.md)
 
 ## 구매 요청을 처음 그린다면
 

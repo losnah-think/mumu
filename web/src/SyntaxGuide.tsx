@@ -4,6 +4,7 @@ import { compileFormula, downloadFile, formatOf, preview, Problem, report } from
 import purchase from '../../examples/easy/purchase.flow?raw'
 import branch from '../../examples/formulas/simple.mumu?raw'
 import purchaseFormula from '../../examples/formulas/purchase.mumu?raw'
+import javascript from '../../examples/formulas/javascript.mumu?raw'
 import './syntaxGuide.css'
 
 const samples = {
@@ -14,12 +15,13 @@ const samples = {
   branch,
   flow: purchase,
   formula: purchaseFormula,
+  js: javascript,
 }
-const modes = { plain: '한글로 쓰기', branch: '승인과 반려', flow: 'Flow 조건문', formula: '수식으로 만들기' }
+const modes = { plain: '한글로 쓰기', branch: '승인과 반려', flow: 'Flow 조건문', formula: '수식으로 만들기', js: 'JavaScript' }
 const exampleJson = '{"금액":80000}'
 const docs = 'https://github.com/losnah-think/mumu/blob/main/docs/'
 type Mode = keyof typeof samples
-type Props = { startFormula: boolean; onAdd: (flow: string, name: string) => Promise<void> }
+type Props = { startMode?: 'js' | 'formula'; onAdd: (flow: string, name: string) => Promise<void> }
 type Output = { flow: string; title: string; svg: string } | { error: string }
 
 type Fields = Record<string, string | number | boolean>
@@ -28,6 +30,7 @@ function InputFields({ defaults, raw, change }: { defaults: Fields; raw: string;
   let values: Fields
   try { values = JSON.parse(raw) } catch { return null }
   if (!values || typeof values !== 'object' || Array.isArray(values)) return null
+  if (Object.values(values).some(value => typeof value === 'object')) return null
   function update(name: string, value: string | boolean | number | undefined) {
     change(JSON.stringify({ ...values, [name]: value }))
   }
@@ -49,8 +52,13 @@ function InputFields({ defaults, raw, change }: { defaults: Fields; raw: string;
 
 function Reference({ mode }: { mode: Mode }) {
   return <details key={mode}>
-    <summary>{mode === 'formula' ? '함수와 연산자 사용법' : '문법과 자주 나는 오류'}<ChevronDown /></summary>
-    {mode === 'formula' ? <ul>
+    <summary>{mode === 'js' ? '객체 작성법과 예시' : mode === 'formula' ? '함수와 연산자 사용법' : '문법과 자주 나는 오류'}<ChevronDown /></summary>
+    {mode === 'js' ? <ul>
+      <li><code>title</code>은 제목이고 <code>steps</code>는 단계 목록입니다. <code>start</code>와 <code>task</code>는 다음 단계로 이어지고 <code>end</code>에서 끝납니다.</li>
+      <li><code>decision</code>의 <code>branches</code>에 조건과 목적지 ID를 짝지어 쓰세요. <code>next: '검토'</code>는 ID가 ‘검토’인 단계로 돌아갑니다.</li>
+      <li><code>inputs</code>는 바꿀 값, <code>vars</code>는 계산할 값입니다. <code>{'${요청자}'}</code>에 이름을 넣고, <code>{'=IF(금액>=1000000,"팀장","담당자")'}</code>로 문구를 정합니다.</li>
+      <li>JSON도 열 수 있습니다. 문구와 목적지 ID는 따옴표로 감싸세요. JavaScript 함수나 스크립트는 실행하지 않습니다.</li>
+    </ul> : mode === 'formula' ? <ul>
       <li><code>=흐름("구매 결재")</code>로 제목을 정하세요. <code>=시작("신청")</code>, <code>=단계("검토")</code>, <code>=종료("처리 완료")</code>는 순서대로 연결됩니다.</li>
       <li><code>=입력("금액",1200000)</code>은 기본값입니다. 금액 칸에 80000을 적거나 JSON에 <code>{exampleJson}</code>을 넣으면 금액만 8만 원으로 바뀝니다.</li>
       <li><code>=변수("합계",SUM(금액,세금))</code>은 미리 선언한 두 값을 더합니다. <code>MIN</code>과 <code>MAX</code>는 최솟값과 최댓값을 구합니다.</li>
@@ -73,17 +81,22 @@ function Reference({ mode }: { mode: Mode }) {
   </details>
 }
 
-export default function SyntaxGuide({ startFormula, onAdd }: Props) {
-  const [mode, setMode] = useState<Mode>(startFormula ? 'formula' : 'plain')
+export default function SyntaxGuide({ startMode, onAdd }: Props) {
+  const [mode, setMode] = useState<Mode>(startMode ?? 'plain')
   const [inputs, setInputs] = useState(samples)
-  const [variables, setVariables] = useState('{}')
+  const [overrides, setOverrides] = useState({ formula: '{}', js: '{}' })
   const [fields, setFields] = useState<{ source: string; defaults: Fields }>()
   const file = useRef<HTMLInputElement>(null)
   const [picture, setPicture] = useState(true)
   const [adding, setAdding] = useState(false)
   const [notice, setNotice] = useState('')
   const source = inputs[mode]
-  const formula = mode === 'formula'
+  const formula = mode === 'formula' || mode === 'js'
+  const variables = formula ? overrides[mode] : '{}'
+  function setVariables(value: string) {
+    setOverrides(previous => ({ ...previous, [mode]: value }))
+    setNotice('')
+  }
   const showPicture = mode === 'flow' || picture
   const request = useMemo(() => ({ mode, source, variables }), [mode, source, variables])
   const [result, setResult] = useState<{ request: typeof request; output: Output }>()
@@ -97,7 +110,7 @@ export default function SyntaxGuide({ startFormula, onAdd }: Props) {
     const timer = setTimeout(async () => {
       try {
         const { mode, source, variables } = request
-        const compiled = mode === 'flow' ? { flow: source, inputs: {} } : await compileFormula(source, mode === 'formula' ? variables : '{}')
+        const compiled = mode === 'flow' ? { flow: source, inputs: {} } : await compileFormula(source, variables)
         if (signal.aborted) return
         if ('error' in compiled) throw new Problem(compiled.error)
         if (formula) setFields({ source, defaults: compiled.inputs })
@@ -127,7 +140,9 @@ export default function SyntaxGuide({ startFormula, onAdd }: Props) {
   }
 
   function saveTemplate() {
-    const name = (valid?.title ?? 'MUMU').slice(0, 80) + '.mumu'
+    // A custom template can interpolate private overrides into its title.
+    const title = variables === '{}' || source === samples[mode] ? valid?.title : undefined
+    const name = (title ?? 'MUMU').slice(0, 80) + '.mumu'
     downloadFile(name, new Blob([source], { type: 'text/plain;charset=utf-8' }))
     setNotice('원문을 .mumu 파일로 내려받습니다. 외부 입력은 포함하지 않습니다.')
   }
@@ -136,10 +151,12 @@ export default function SyntaxGuide({ startFormula, onAdd }: Props) {
     if (selected.size > 256 * 1024) { setNotice('256 KiB 이하의 .mumu 파일을 선택하세요.'); return }
     try {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(await selected.arrayBuffer())
-      if ((inputs.formula !== samples.formula || variables !== '{}') && !window.confirm('현재 수식을 파일 내용으로 바꾸고 외부 입력을 기본값으로 돌릴까요?')) return
-      setInputs(previous => ({ ...previous, formula: text }))
-      setMode('formula')
-      setVariables('{}')
+      const first = text.split(/\r?\n/).map(line => line.trim()).find(line => line && !line.startsWith('//') && !line.startsWith('#'))
+      const tab = first?.startsWith('{') || first?.startsWith('/*') ? 'js' : 'formula'
+      if ((inputs[tab] !== samples[tab] || overrides[tab] !== '{}') && !window.confirm(modes[tab] + ' 탭의 원문을 파일 내용으로 바꾸고 외부 입력을 기본값으로 돌릴까요?')) return
+      setInputs(previous => ({ ...previous, [tab]: text }))
+      setMode(tab)
+      setOverrides(previous => ({ ...previous, [tab]: '{}' }))
       setNotice('원문을 열었습니다. 외부 입력은 기본값입니다.')
     } catch { setNotice('UTF-8 형식의 .mumu 파일을 확인하세요.') }
   }
@@ -157,16 +174,17 @@ export default function SyntaxGuide({ startFormula, onAdd }: Props) {
       {(Object.keys(modes) as Mode[]).map(key => <button key={key} aria-pressed={key === mode} disabled={adding}
         onClick={() => { setMode(key); setPicture(true); setNotice('') }}>{modes[key]}</button>)}
     </div>
-    <p>{formula ? '금액이 100만 원 이상이면 팀장이 검토합니다. 외부 입력을 8만 원으로 바꿔 검토자가 달라지는지 확인하세요.'
+    <p>{mode === 'js' ? 'JavaScript 객체처럼 한 단계씩 적으세요. 금액을 8만 원으로 바꾸면 검토자가 달라집니다. 객체는 데이터로만 읽습니다.'
+      : formula ? '금액이 100만 원 이상이면 팀장이 검토합니다. 외부 입력을 8만 원으로 바꿔 검토자가 달라지는지 확인하세요.'
       : mode === 'branch' ? '승인되면 발주하고, 반려되면 사유를 확인한 뒤 다시 검토합니다. 화살표 뒤에는 돌아갈 단계의 ID를 쓰세요.'
       : mode === 'flow' ? '승인은 발주로 이어지고 반려는 구매 요청으로 돌아갑니다. goto 요청을 goto 검토로 바꾸면 복귀 지점이 달라집니다.'
       : '한 줄에 한 단계씩 씁니다. 구매팀 검토 다음 줄에 예산 확인을 추가해 보세요.'}</p>
     <div className="guide-grid">
       <div>
         <div className="row">
-          <label htmlFor="guide-input">{formula ? '수식 원문' : mode === 'flow' ? 'Flow 문법' : '한글 원문'}</label>
+          <label htmlFor="guide-input">{mode === 'js' ? 'JavaScript 원문' : formula ? '수식 원문' : mode === 'flow' ? 'Flow 문법' : '한글 원문'}</label>
           <div>
-            <button className="link" disabled={!source} onClick={() => void copy(source, 'guide-input')}><Copy/>{formula ? '수식 복사' : '원문 복사'}</button>
+            <button className="link" disabled={!source} onClick={() => void copy(source, 'guide-input')}><Copy/>{mode === 'formula' ? '수식 복사' : '원문 복사'}</button>
             {mode !== 'flow' && <>
               <input ref={file} type="file" hidden accept=".mumu" onChange={e => {
                 const selected = e.currentTarget.files?.[0]
@@ -178,19 +196,19 @@ export default function SyntaxGuide({ startFormula, onAdd }: Props) {
             {mode !== 'flow' && <button className="link" disabled={!source.trim()} onClick={saveTemplate}><Download/>.mumu 저장</button>}
           </div>
         </div>
-        <textarea id="guide-input" spellCheck={false} autoCapitalize="off" autoComplete="off" autoCorrect="off" rows={formula ? 9 : 8}
+        <textarea id="guide-input" spellCheck={false} autoCapitalize="off" autoComplete="off" autoCorrect="off" rows={mode === 'js' ? 12 : formula ? 9 : 8}
           value={source} disabled={adding} onChange={e => {setInputs({...inputs, [mode]: e.target.value}); setNotice('')}} />
         {formula && <>
           <div className="row">
             <strong>외부 입력 · 비우면 기본값</strong>
-            {source === samples.formula && (variables === '{}' || variables === exampleJson) && <button className="link" disabled={adding}
-              onClick={() => {setVariables(variables === '{}' ? exampleJson : '{}'); setNotice('')}}>{variables === '{}' ? '8만 원으로 시험' : '기본값으로 복원'}</button>}
+            {source === samples[mode] && (variables === '{}' || variables === exampleJson) && <button className="link" disabled={adding}
+              onClick={() => setVariables(variables === '{}' ? exampleJson : '{}')}>{variables === '{}' ? '8만 원으로 시험' : '기본값으로 복원'}</button>}
           </div>
-          {fields?.source === source && <InputFields defaults={fields.defaults} raw={variables} change={text => {setVariables(text); setNotice('')}}/>}
+          {fields?.source === source && <InputFields defaults={fields.defaults} raw={variables} change={setVariables}/>}
           <details>
             <summary>JSON으로 입력<ChevronDown/></summary>
             <textarea id="guide-values" aria-label="외부 입력 (JSON)" spellCheck={false} autoComplete="off" autoCapitalize="off" autoCorrect="off" rows={2} disabled={adding}
-              value={variables} onChange={e => {setVariables(e.target.value); setNotice('')}} />
+              value={variables} onChange={e => setVariables(e.target.value)} />
           </details>
         </>}
       </div>
@@ -212,6 +230,7 @@ export default function SyntaxGuide({ startFormula, onAdd }: Props) {
     <div className="row guide-links">
       <a href={docs + 'easy-flow.md'} target="_blank" rel="noopener noreferrer">쉬운 문법</a>
       <a href={docs + 'formulas.md'} target="_blank" rel="noopener noreferrer">수식 설명서</a>
+      <a href={docs + 'javascript.md'} target="_blank" rel="noopener noreferrer">JavaScript 작성법</a>
       <a href={docs + 'language.md'} target="_blank" rel="noopener noreferrer">전체 문법</a>
     </div>
     <div className="row guide-apply">

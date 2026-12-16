@@ -8,7 +8,7 @@ MUMU는 업무 절차를 그리는 오픈소스 편집기이자 [에이전트 �
 
 ## 처음에는 한 줄에 업무 하나만 쓰세요
 
-[문법 가이드에서 직접 해 보기](https://losnah-think.github.io/mumu/?guide=formula) · [한글 문법과 함수 목록](docs/formulas.md) · [예제 원문](examples/formulas/simple.mumu)
+[문법 가이드에서 직접 해 보기](https://losnah-think.github.io/mumu/?guide=formula) · [한글 문법과 함수 목록](docs/formulas.md) · [예제 원문](examples/formulas/simple.mumu) · [JavaScript 객체로 그리기](https://losnah-think.github.io/mumu/?guide=js) · [작성법](docs/javascript.md)
 
 편집기의 **문법 가이드 → 승인과 반려**에서 아래 예제를 열어 보세요. 승인되면 발주로, 반려되면 사유를 확인한 뒤 구매팀 검토로 돌아갑니다.
 

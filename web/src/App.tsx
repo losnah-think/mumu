@@ -28,7 +28,8 @@ import './style.css'
 type Panel = 'workbench' | 'reader' | 'compare' | 'syntax' | 'help' | 'pages' | 'quality' | 'ai' | 'github' | null
 type Version = { flow: string; name: string }
 
-const formulaGuide = new URLSearchParams(location.search).get('guide') === 'formula'
+const guide = new URLSearchParams(location.search).get('guide')
+const startGuide = guide === 'formula' || guide === 'js' ? guide : undefined
 
 function App() {
   const [flow, setFlow] = useState(initialFlow)
@@ -46,7 +47,7 @@ function App() {
   const [message, notify] = useState('')
   const [expanded, expand] = useState(false)
   const [changes, showChanges] = useState(false)
-  const [panel, openPanel] = useState<Panel>(formulaGuide ? 'syntax' : null)
+  const [panel, openPanel] = useState<Panel>(startGuide ? 'syntax' : null)
   const [github, setGithub] = useState<GithubSession>()
   const [busy, setBusy] = useState(false)
   const [audit, showAudit] = useState<Audit>()
@@ -541,7 +542,7 @@ function App() {
       <div className="row"><h2 id="dialog-title">{panel==='syntax' ? '문법 가이드' : panel==='ai' ? 'AI로 그리기' : panel==='github' ? 'GitHub 열기 및 저장' : panel==='reader' ? '탐색·발표' : panel==='workbench' ? '통합 작업' : panel === 'quality' ? '품질 검사' : panel === 'pages' ? '페이지 관리' : panel === 'compare' ? '버전 비교' : '사용 방법'}</h2>
         <button className="icon" aria-label="닫기" onClick={() => openPanel(null)}><X /></button>
       </div>
-      {panel==='syntax' && <SyntaxGuide startFormula={formulaGuide} onAdd={addDraft}/>}
+      {panel==='syntax' && <SyntaxGuide startMode={startGuide} onAdd={addDraft}/>}
       {panel==='ai' && <LocalAI onAdd={addDraft}/>}
       {panel==='github' && <GitHubPanel session={github} update={setGithub} title={title} flow={flow} ext={ext}
         project={()=>encodeProject({files,pages,index:current})} open={openGithubFile}

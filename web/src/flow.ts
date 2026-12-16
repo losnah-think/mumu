@@ -148,11 +148,21 @@ export async function loadEngine(): Promise<Wasm> {
 
 export type Page = { name: string; flow: string; warnings: string[]; lines?: string[]; file?: number; part?: number; origin?: {file:number; part:number} }
 export type ExportType = 'drawio' | 'drawio.svg' | 'ir' | 'html' | 'book' | 'archify-new'
-export async function exchange<T>(format: ExportType | 'archify-update' | 'archify-audit' | 'archify-recover' | 'drawio-recover' | 'drawio-update' | 'foreign-flow' | 'view-source' | 'archify' | 'pages' | 'standard' | 'showcase', flow: string, load = loadEngine): Promise<T> {
+export async function exchange<T>(format: ExportType | 'formula' | 'archify-update' | 'archify-audit' | 'archify-recover' | 'drawio-recover' | 'drawio-update' | 'foreign-flow' | 'view-source' | 'archify' | 'pages' | 'standard' | 'showcase', flow: string, load = loadEngine): Promise<T> {
   const engine = await load()
   const data = JSON.parse(engine.exchange_source(format, flow))
   if (data.error) throw new Problem(data.error)
   return data as T
+}
+
+type FormulaInputs = Record<string, string | number | boolean>
+export async function compileFormula(source: string, variables: string): Promise<{ flow: string; inputs: FormulaInputs } | { error: string }> {
+  try {
+    const result = await exchange<{ content: string; inputs: FormulaInputs }>('formula', JSON.stringify([source, variables]))
+    return { flow: result.content, inputs: result.inputs ?? {} }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : '수식을 확인해 주세요.' }
+  }
 }
 
 export async function preview(flow: string, previous?: string, signal?: AbortSignal, load = loadEngine): Promise<Preview> {

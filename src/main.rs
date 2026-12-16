@@ -9,6 +9,7 @@ use std::{
 mod studio;
 
 const HELP: &str = "MUMU
+  mumu compile <파일.mumu> [--vars 입력.json] [-o 결과.flow]
   mumu render <파일.flow|mmd|puml> [-o 그림.svg]
   mumu inspect <파일.flow|mmd|puml> [-o 구조.json]
   mumu edit <파일.mmd|puml|구조.flow> <inspect의 편집 ID> <새 값> [-o 결과.mmd|puml|flow]
@@ -131,6 +132,13 @@ fn run() -> Result<()> {
                 profile.first().unwrap_or(&"standard"),
             )?)?
         }
+        ["compile", path] | ["compile", path, "--vars", _] => {
+            let values = args.get(3).map(|p| source_text(p)).transpose()?;
+            flow_intelligence::formula::compile(
+                &source_text(path)?,
+                values.as_deref().unwrap_or("{}"),
+            )?
+        }
         ["ir", path] => flow_intelligence::ir(&diagram(path)?),
         ["drawio", path] => drawio_import::export(&source_text(path)?)?,
         ["drawio-svg", path] => drawio_import::svg(&source_text(path)?)?,
@@ -233,7 +241,8 @@ fn run() -> Result<()> {
     } else if matches!(
         args.first(),
         Some(
-            &"edit"
+            &"compile"
+                | &"edit"
                 | &"to-flow"
                 | &"view-source"
                 | &"from-drawio"

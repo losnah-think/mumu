@@ -8,6 +8,7 @@ license: MIT
 
 ## 목적에 맞게 시작하기
 
+- **반복해서 쓰는 결재 양식**이나 `.mumu` 요청은 [한글과 함수 문법](https://github.com/losnah-think/mumu/blob/main/docs/formulas.md)을 따른다. 예를 들어 `=입력("금액",1200000)`과 `=단계(IF(금액>=1000000,"팀장 검토","담당자 검토"))`를 쓴다. 두 조건선을 모두 표시할 때는 `=분기`를 사용한다. `mumu compile 양식.mumu --vars 입력.json -o 결과.flow`로 변환한 뒤 결과를 검사하고 렌더링한다. 외부 값이 없으면 `--vars 입력.json`을 생략한다. 원문과 결과를 구분하고 외부 값 파일은 요청 없이 배포하지 않는다.
 - **기존 그림 수정**은 원래 언어와 확장자를 유지한다. Mermaid, PlantUML, draw.io의 편집과 변환은 [파일 교환](references/exchange.md)을 따른다.
 - **새 다이어그램**은 사용자가 선택한 형식을 우선한다. 지정이 없으면 편집 가능한 UTF-8 `.flow`와 확인용 SVG를 만든다. 업무 단계는 `flow`, 분류는 `mindmap`, 메시지 전달 순서는 `sequence`로 시작한다.
 

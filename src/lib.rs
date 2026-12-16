@@ -6,6 +6,7 @@ pub mod drawio_import;
 mod export;
 pub mod foreign;
 pub use export::{drawio, ir};
+pub mod formula;
 mod parser;
 pub mod quality;
 mod render;
@@ -171,6 +172,12 @@ pub fn exchange(format: &str, input: &str) -> Result<serde_json::Value, String> 
         return Err("교환 파일은 8 MiB 이하여야 합니다.".into());
     }
     let content = match format {
+        "formula" => {
+            let (text, variables): (String, String) =
+                serde_json::from_str(input).map_err(|_| "수식과 외부 값을 확인하세요.")?;
+            let (flow, defaults) = formula::compile_with_inputs(&text, &variables)?;
+            return Ok(json!({"content":flow, "inputs":defaults}));
+        }
         profile @ ("standard" | "showcase") => {
             let (flow, lines): (String, Vec<String>) =
                 serde_json::from_str(input).map_err(|_| "문법과 근거 행을 확인하세요.")?;

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import {
   PanelsTopLeft, Files, Presentation, Plus, Copy, Trash2, BookOpen, Braces, Monitor, Check, ChevronDown, CircleAlert, CircleCheck, FileJson, Workflow,
   Download, FileCode2, FileImage, FolderOpen, GitCompareArrows,
-  Layers, LoaderCircle, Save, TriangleAlert, X, Sparkles, GitBranch,
+  Layers, LoaderCircle, Save, TriangleAlert, X, Sparkles, GitBranch, BookOpenText,
 } from 'lucide-react'
 import {
   acceptedFiles, download, editOriginal, editorText, formatOf, formats, isExternal,
@@ -12,6 +12,7 @@ import {
 import type { Page, ExportType, Format, Kind, Preview } from './flow'
 import Board from './Board'
 import LocalAI from './LocalAI'
+import SyntaxGuide from './SyntaxGuide'
 import GitHubPanel, { type GithubSession } from './GitHubPanel'
 import Workbench from './Workbench'
 import {issueTitle} from './issues'
@@ -24,8 +25,10 @@ import { Editor } from './Editor'
 import { initialFlow, starters } from './examples'
 import './style.css'
 
-type Panel = 'workbench' | 'reader' | 'compare' | 'help' | 'pages' | 'quality' | 'ai' | 'github' | null
+type Panel = 'workbench' | 'reader' | 'compare' | 'syntax' | 'help' | 'pages' | 'quality' | 'ai' | 'github' | null
 type Version = { flow: string; name: string }
+
+const formulaGuide = new URLSearchParams(location.search).get('guide') === 'formula'
 
 function App() {
   const [flow, setFlow] = useState(initialFlow)
@@ -43,7 +46,7 @@ function App() {
   const [message, notify] = useState('')
   const [expanded, expand] = useState(false)
   const [changes, showChanges] = useState(false)
-  const [panel, openPanel] = useState<Panel>(null)
+  const [panel, openPanel] = useState<Panel>(formulaGuide ? 'syntax' : null)
   const [github, setGithub] = useState<GithubSession>()
   const [busy, setBusy] = useState(false)
   const [audit, showAudit] = useState<Audit>()
@@ -116,7 +119,7 @@ function App() {
   useEffect(() => {
     function outside(event: Event) {
       for (const el of document.querySelectorAll<HTMLDetailsElement>('details[open]')) {
-        if (el.closest('.workbench')) continue
+        if (el.closest('.workbench, .syntax-guide')) continue
         if (el.closest('.inspect') && el.contains(event.target as Node)) continue
         if (!(event.target as Element).closest('summary') || !el.contains(event.target as Node)) el.open = false
       }
@@ -457,6 +460,7 @@ function App() {
       <section className="sidebar" aria-label="편집 도구" hidden={expanded}>
         <div className="tabs">
           <strong className="editor-title"><Braces />문법 편집</strong>
+          <button className="syntax-start" aria-haspopup="dialog" disabled={busy} onClick={()=>{notify('');openPanel('syntax')}}><BookOpenText/>문법 가이드</button>
           <button className="ai-start" disabled={busy} onClick={()=>{notify('');openPanel('ai')}}><Sparkles/>AI로 그리기</button>
           {(book || format === 'flow') && <button className="icon pages" aria-label="페이지 관리" title="페이지 관리" onClick={() => openPanel('pages')}>
             <Files />{book && <small>{current + 1}/{pages.length}</small>}
@@ -533,10 +537,11 @@ function App() {
       <span><Monitor /><span>브라우저에서 실행 중</span></span>
       <span>{format !== 'flow' ? formats[format] + ' · 원문 편집으로 문구 수정' : structured ? '필드 편집 · 연결 참조 동시 변경 · 자동 배치' : source.length ? '원문 ' + source.length + '행 · 노드를 선택해 근거 확인' : '노드 선택으로 이름 수정 · 끌어서 위치 조정'}</span>
     </footer>
-    <dialog className={panel==='reader' ? 'reader-frame' : panel==='workbench' ? 'tools unified' : panel === 'quality' || panel==='ai' || panel==='github' ? 'tools' : undefined} ref={modal} aria-labelledby="dialog-title" onCancel={() => openPanel(null)}>
-      <div className="row"><h2 id="dialog-title">{panel==='ai' ? 'AI로 그리기' : panel==='github' ? 'GitHub 열기 및 저장' : panel==='reader' ? '탐색·발표' : panel==='workbench' ? '통합 작업' : panel === 'quality' ? '품질 검사' : panel === 'pages' ? '페이지 관리' : panel === 'compare' ? '버전 비교' : '사용 방법'}</h2>
+    <dialog className={panel==='syntax' ? 'tools syntax-dialog' : panel==='reader' ? 'reader-frame' : panel==='workbench' ? 'tools unified' : panel === 'quality' || panel==='ai' || panel==='github' ? 'tools' : undefined} ref={modal} aria-labelledby="dialog-title" onCancel={() => openPanel(null)}>
+      <div className="row"><h2 id="dialog-title">{panel==='syntax' ? '문법 가이드' : panel==='ai' ? 'AI로 그리기' : panel==='github' ? 'GitHub 열기 및 저장' : panel==='reader' ? '탐색·발표' : panel==='workbench' ? '통합 작업' : panel === 'quality' ? '품질 검사' : panel === 'pages' ? '페이지 관리' : panel === 'compare' ? '버전 비교' : '사용 방법'}</h2>
         <button className="icon" aria-label="닫기" onClick={() => openPanel(null)}><X /></button>
       </div>
+      {panel==='syntax' && <SyntaxGuide startFormula={formulaGuide} onAdd={addDraft}/>}
       {panel==='ai' && <LocalAI onAdd={addDraft}/>}
       {panel==='github' && <GitHubPanel session={github} update={setGithub} title={title} flow={flow} ext={ext}
         project={()=>encodeProject({files,pages,index:current})} open={openGithubFile}

@@ -6,6 +6,17 @@
 
 MUMU is an open-source diagram editor and [agent skill](skills/mumu/SKILL.md). Write a workflow one step per line. Rename a step on the canvas and the corresponding line changes in the source. The browser and CLI share a Rust engine for rendering and checking paths.
 
+## Try the interactive syntax guide
+
+Open [the formula example](https://losnah-think.github.io/mumu/?guide=formula) and enter `80000` in the amount field (금액). The reviewer changes from team lead to staff. `IF` selects a label, while `=분기` draws both routes. **그림 보기** shows the diagram. Save the template with **.mumu 저장** before applying the generated Flow to a new page with **새 페이지에 적용**.
+
+The [Korean syntax guide](docs/formulas.md) covers one-step-per-line workflows, formulas and typed inputs. The editor computes locally. The downloaded template keeps the defaults. Values shown in the resulting diagram also appear in the generated Flow.
+
+```sh
+mumu compile examples/formulas/purchase.mumu --vars examples/formulas/inputs.json -o purchase.flow
+mumu render purchase.flow -o purchase.svg
+```
+
 ## Who reviews a rejected expense after the fix?
 
 [Open the four-stage approval example](https://losnah-think.github.io/mumu/?example=review) · [Editable source](examples/advanced/review.flow)

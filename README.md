@@ -6,6 +6,28 @@
 
 MUMU는 업무 절차를 그리는 오픈소스 편집기이자 [에이전트 스킬](skills/mumu/SKILL.md)입니다. 절차를 한 줄씩 적으면 그림이 바뀌고, 그림에서 단계 이름을 바꾸면 원문도 바뀝니다. 브라우저와 CLI가 같은 Rust 엔진으로 분기와 종료 경로를 검사합니다.
 
+## 처음에는 한 줄에 업무 하나만 쓰세요
+
+[문법 가이드에서 직접 해 보기](https://losnah-think.github.io/mumu/?guide=formula) · [한글 문법과 함수 목록](docs/formulas.md) · [예제 원문](examples/formulas/simple.mumu)
+
+편집기의 **문법 가이드 → 승인과 반려**에서 아래 예제를 열어 보세요. 승인되면 발주로, 반려되면 사유를 확인한 뒤 구매팀 검토로 돌아갑니다.
+
+```text
+흐름 구매 결재
+시작 구매 신청
+검토 = 구매팀 검토
+승인 여부? 승인 -> 발주 | 반려 -> 보완
+보완 = 사유 확인 -> 검토
+종료 발주 = 발주 처리
+```
+
+**수식으로 만들기**에서 금액을 `80000`으로 바꾸면 팀장 검토가 담당자 검토로 바뀝니다. `=입력`으로 바꿀 값을 정하고 `IF`로 문구를 선택합니다. `=분기`는 두 경로를 모두 그립니다. 원문은 **.mumu 저장**으로 보관하고, 결과는 **새 페이지에 적용**으로 편집하세요.
+
+```sh
+mumu compile examples/formulas/purchase.mumu --vars examples/formulas/inputs.json -o purchase.flow
+mumu render purchase.flow -o purchase.svg
+```
+
 ## 네 번의 결재에서 반려되면 어디로 돌아갈까요?
 
 [지출 결재 예제 열기](https://losnah-think.github.io/mumu/?example=review) · [편집 원본](examples/advanced/review.flow)

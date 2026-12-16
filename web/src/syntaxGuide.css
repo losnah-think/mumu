@@ -1,0 +1,73 @@
+.sidebar .tabs {
+  container-type: inline-size;
+  gap: 8px;
+  min-height: 52px;
+  padding-inline: 12px;
+}
+.tabs .syntax-start { color: var(--dx-primary); min-height: 32px; font-size: 13px; gap: 5px; padding-inline: 6px }
+@container (max-width: 424px) {
+  .tabs .editor-title { display: none }
+}
+@media (max-width: 740px) {
+  .sidebar .tabs { min-height: 40px; padding-inline: 6px; gap: 6px }
+}
+@media (max-width: 345px) {
+  .tabs .syntax-start svg { display: none }
+}
+
+dialog.tools.syntax-dialog { width: min(960px, calc(100% - 24px)); max-height: 92dvh }
+.syntax-guide {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  min-width: 0;
+  gap: var(--dx-space-3);
+  margin: -6px;
+  padding: 6px;
+  word-break: keep-all;
+}
+.syntax-guide > * { flex: none; min-width: 0 }
+.guide-modes { display: flex; gap: var(--dx-space-1); flex-wrap: wrap; border-bottom: 1px solid var(--dx-line) }
+.guide-modes button { border-radius: 0; border-bottom: 2px solid transparent }
+.guide-modes button[aria-pressed=true] { color: var(--dx-primary); border-color: currentColor }
+.guide-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--dx-space-4) }
+.guide-grid > div { display: flex; flex-direction: column; min-width: 0; gap: var(--dx-space-1) }
+.guide-grid .row { min-height: 30px; flex-wrap: wrap }
+.guide-grid label, .guide-grid strong { font: var(--dx-label) }
+.guide-grid textarea, .syntax-guide code { font: 13px/1.65 "SFMono-Regular", Menlo, Consolas, "Apple SD Gothic Neo", "Malgun Gothic", monospace }
+.guide-grid textarea { display: block; resize: vertical; overflow-wrap: anywhere; white-space: pre-wrap; tab-size: 4; min-height: 56px }
+.guide-grid img, .guide-grid p, .guide-grid textarea[readonly] {
+  flex: 1;
+  background: var(--dx-surface);
+  border: 1px solid var(--dx-line);
+  border-radius: var(--dx-radius-md);
+}
+.guide-grid img { width: 100%; height: 0; object-fit: contain }
+.guide-grid p { padding: var(--dx-space-3); white-space: pre-wrap }
+.syntax-guide summary { color: var(--dx-primary); padding: 0; min-height: 32px }
+.syntax-guide details[open] summary svg { transform: rotate(180deg) }
+.syntax-guide ul { margin: 4px 0; padding-left: 19px; line-height: 1.75; overflow-wrap: anywhere }
+.syntax-guide li + li { margin-top: 6px }
+.syntax-guide code { background: var(--dx-surface); padding: 2px 4px; color: var(--dx-brand) }
+.guide-links.row { flex-wrap: wrap; gap: var(--dx-space-4); justify-content: start }
+.guide-links a { color: var(--dx-primary); font: var(--dx-caption); text-underline-offset: 3px }
+.guide-apply { padding-top: 12px; border-top: 1px solid var(--dx-line) }
+.guide-apply small { overflow-wrap: anywhere }
+@media (max-width: 760px) {
+  .guide-grid { grid-template-columns: minmax(0,1fr); gap: 10px }
+  .guide-grid img { height: 260px; flex: none }
+  .guide-grid textarea { font-size: 16px; max-height: 36dvh; flex: none }
+  .guide-grid textarea[readonly] { flex: none }
+  .guide-modes button { padding-inline: 6px; font-size: 13px }
+  .guide-apply { flex-wrap: wrap }
+  .guide-apply .primary { width: 100% }
+}
+@media (max-width: 520px) {
+  .guide-modes { display: grid; grid-template-columns: 1fr 1fr }
+}
+
+.guide-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(146px,100%),1fr)); gap: 8px }
+.guide-fields label { display: grid; gap: 4px; overflow-wrap: anywhere; min-width: 0 }
+.guide-fields input, .guide-fields select, .guide-grid details textarea { min-width: 0; width: 100% }
+.guide-grid .row > div { display: flex; flex-wrap: wrap }
+.guide-grid input[hidden] { display: none }

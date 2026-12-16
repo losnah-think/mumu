@@ -810,8 +810,18 @@ pub(super) fn wires(d: &Diagram, scene: &Scene, boxes: &[Bounds]) -> Vec<Option<
                     .styled(&d.nodes[i], "arrow.")
                     .h
                     + 34;
+                // A three-way split can send the bottom exit back to the left.
+                // Turn below that entire stack, clear of its incoming stem.
+                let mut level = bottom + drop;
+                if exit == Exit::Down
+                    && let Some(&last) = row.sides[1].last()
+                {
+                    let tail = boxes[last];
+                    let clearance = if d.nodes[last].kind == "end" { 66 } else { 22 };
+                    level = level.max(tail.y + tail.ry + clearance);
+                }
                 (
-                    vec![(a.x, bottom), (a.x, bottom + drop), (rail, bottom + drop)],
+                    vec![(a.x, bottom), (a.x, level), (rail, level)],
                     (a.x, bottom + drop / 2),
                 )
             } else {
@@ -871,7 +881,7 @@ pub(super) fn wires(d: &Diagram, scene: &Scene, boxes: &[Bounds]) -> Vec<Option<
         }
         let a = boxes[i];
         let b = boxes[j];
-        let (points, label) = if d.nodes[i].kind == "decision" {
+        let (points, label) = if d.nodes[i].kind == "decision" && a.x != b.x {
             let start = a.x + (b.x - a.x).signum() * a.rx;
             (
                 vec![(start, a.y), (b.x, a.y), (b.x, b.y - b.ry)],

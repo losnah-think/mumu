@@ -334,3 +334,45 @@ fn long_approval_chains_reach_actual_destinations_with_marked_intersections() {
         }
     }
 }
+
+#[test]
+fn aligned_side_decision_and_three_way_retry_clear_their_nodes() {
+    let source = r#"flow "Retry" {
+        start s "Start"
+        decision gate "Gate"
+        end done "Done"
+        decision mode "Mode"
+        task inspect "Inspect"
+        decision split "Exception"
+        task right "Adjust"
+        task left "Correct"
+        s -> gate
+        gate -> done when "yes"
+        gate -> mode when "no"
+        mode -> inspect when "active"
+        inspect -> split
+        split -> gate when "retry"
+        split -> right when "adjust"
+        split -> left when "correct"
+        right -> gate
+        left -> gate
+    }"#;
+    let diagram = parse(source).unwrap();
+    let report = audit(&diagram, "showcase").unwrap();
+    assert_eq!(report["errors"], 0, "{report}");
+    // The imported one-way decision still warrants a branch warning.
+    let warnings: Vec<_> = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["severity"] == "warning")
+        .map(|item| item["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(warnings, ["branch"]);
+    let svg = render(&diagram);
+    let tag = |key, id| svg.split('<').find(|s| attr(s, key) == id).unwrap();
+    let [x, y, w, h] = numbers(attr(tag("data-id", "mode"), "data-flow-box"));
+    let route = path(tag("data-flow-from", "mode"));
+    assert_eq!(route[0], [x + w / 2, y + h]);
+    assert!(route[1][1] > route[0][1]);
+}

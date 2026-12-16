@@ -1,5 +1,7 @@
 # MUMU 들여쓰기 문법
 
+[한글로 한 줄씩 쓰기 · 승인과 반려 · 수식과 외부 값](formulas.md)
+
 2026-12-15 · [편집기 실행](../README.md#web) · [기본 파일](../examples/easy/first.flow) · [전체 어휘](language.md) · [Rust 파서](../src/parser/easy.rs) · [인수 테스트](../tests/easy_language.rs)
 
 [데이터 흐름·상태·트리·타임라인·워터폴](flow-modes.md) · [문법과 배치 검사](quality.md)

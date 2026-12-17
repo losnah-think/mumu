@@ -1,6 +1,7 @@
 //! Reroute a shared return through several free gaps along the approval spine.
 //! Each intervening segment can use a different depth on its side of the spine.
 use super::*;
+use std::borrow::Borrow;
 
 // Vertical rank, forced side (zero is free), and original row, edge and exit.
 pub(super) type Pin = (i32, i32, (usize, usize, Exit));
@@ -28,11 +29,29 @@ use slots::Index;
 // entry, including when the next destination spans fewer rows.
 #[derive(Default)]
 struct Sweep {
+    scan: Bundle,
+    // Reuse the removed rails' buffers. Cap the pool even if many
+    // successive sweeps replace a long detour with a short one.
+    spare: Vec<Bundle>,
     ys: Vec<i32>,
     ends: Vec<usize>,
     active: Vec<[u64; 2]>,
     bound: Vec<[usize; 2]>,
     states: Vec<[(usize, usize, usize); 2]>,
+}
+impl Sweep {
+    fn copy_rail(&mut self, b: &Bundle) -> Bundle {
+        let Some(mut saved) = self.spare.pop() else {
+            return b.clone();
+        };
+        saved.members.clone_from(&b.members);
+        saved.taps.clone_from(&b.taps);
+        Bundle {
+            taps: saved.taps,
+            members: saved.members,
+            ..*b
+        }
+    }
 }
 fn indexes<'a>(
     grid: &'a Grid,
@@ -81,6 +100,7 @@ impl Destination {
             })
             .collect();
     }
+    #[inline]
     fn best_indexed(
         &self,
         top: bool,
@@ -159,6 +179,7 @@ impl Destination {
         }
     }
 
+    #[inline]
     fn route(
         &self,
         rails: &mut Vec<Bundle>,
@@ -167,7 +188,16 @@ impl Destination {
         slices: &mut [Vec<slots::Slice>; 2],
         scratch: &mut Sweep,
     ) {
-        rails.retain(|b| b.target != self.target);
+        let capacity = rails.len();
+        rails.retain_mut(|b| {
+            if b.target != self.target {
+                return true;
+            }
+            if scratch.spare.len() < capacity {
+                scratch.spare.push(std::mem::take(b));
+            }
+            false
+        });
         let left = rails.partition_point(|b| b.sign < 0);
         let sides: [Vec<_>; 2] = [&rails[..left], &rails[left..]].map(|rs| rs.iter().collect());
         let look = indexes(&self.query, &sides, slices);
@@ -183,7 +213,7 @@ impl Destination {
         if insert.is_empty() {
             for (b, slot) in pair.iter().zip(positions) {
                 if b.turn != 0 || !b.members.is_empty() {
-                    insert.push((b.clone(), slot));
+                    insert.push((scratch.copy_rail(b), slot));
                 }
             }
         }
@@ -428,12 +458,11 @@ impl Destination {
                         (from[k] ^ active[end][k]).count_ones() as usize
                     }
                 });
-                for j in i.max(root) + 1..end {
+                let begin = i.max(root) + 1;
+                for (&[a, b], &[l, r]) in bound_tail[begin..end].iter().zip(&active[begin..end]) {
                     if best[0] <= 1 && best[1] <= 1 {
                         break;
                     }
-                    let [a, b] = bound_tail[j];
-                    let [l, r] = active[j];
                     best[0] = best[0].min(1 + b + (from[0] ^ l).count_ones() as usize);
                     best[1] = best[1].min(1 + a + (from[1] ^ r).count_ones() as usize);
                 }
@@ -447,14 +476,15 @@ impl Destination {
             let mut extra = [0usize; 2];
             let mut j = i.max(root) + 1;
             for &(y, side, _) in &self.pins[first..] {
+                let start = j;
                 while j < end && ys[j] < y {
-                    let [l, r] = active[j];
-                    let [a, b] = bound_tail[j];
+                    j += 1;
+                }
+                for (&[a, b], &[l, r]) in bound_tail[start..j].iter().zip(&active[start..j]) {
                     best[0] = best[0]
                         .min(1 + extra[0] + b + ((from[0] ^ l) | need[0]).count_ones() as usize);
                     best[1] = best[1]
                         .min(1 + extra[1] + a + ((from[1] ^ r) | need[1]).count_ones() as usize);
-                    j += 1;
                 }
                 if side != 0 {
                     extra[usize::from(side < 0)] = impossible;
@@ -482,10 +512,8 @@ impl Destination {
         states.clear();
         states.resize(ys.len(), [(limit, 0, 0); 2]);
         states[root] = [(0, 0, 0); 2];
-        let mut scan = Bundle {
-            turn: 1,
-            ..Bundle::default()
-        };
+        let scan = &mut scratch.scan;
+        scan.turn = 1;
         for i in 0..root {
             scan.taps.clear();
             scan.taps.extend([ys[i], self.target]);
@@ -494,10 +522,10 @@ impl Destination {
                 if (bound + usize::from(i > 0) + bound_tail[i][1 - side]) * scale >= limit {
                     continue;
                 }
-                let (cuts, slot) = idx[side].best(ends[i], ends[root], &scan, rs);
+                let (cuts, slot) = idx[side].best(ends[i], ends[root], scan, rs);
                 states[i][1 - side] = (
                     cuts * scale
-                        + weight(&scan, side, slot, ends[i], ends[root])
+                        + weight(scan, side, slot, ends[i], ends[root])
                         + usize::from(i > 0)
                             * (scale
                                 + if WEIGHTED {
@@ -526,11 +554,16 @@ impl Destination {
             // feeder must be crossed even if both endpoints lie outside.
             // Count each such rail once, together with the endpoint bound.
             let mut required = [0u64; 2];
-            for j in i.max(root) + 1..=end {
-                let to = active[j];
-                let tail = bound_tail[j];
-                let finish = ends[j];
-                let next = &mut states[j];
+            let begin = i.max(root) + 1;
+            for (relative, (((&to, &tail), &finish), next)) in active[begin..]
+                .iter()
+                .zip(&bound_tail[begin..])
+                .zip(&ends[begin..])
+                .zip(&mut states[begin..])
+                .enumerate()
+            {
+                let j = begin + relative;
+
                 while k < self.pins.len() && self.pins[k].0 <= ys[j] {
                     let (y, side, _) = self.pins[k];
                     if side != 0 {
@@ -569,13 +602,13 @@ impl Destination {
                     {
                         continue;
                     }
-                    let (cuts, slot) = idx[side].best(start, finish, &scan, rs);
+                    let (cuts, slot) = idx[side].best(start, finish, scan, rs);
                     if prev + cuts * scale >= next[1 - side].0 {
                         continue;
                     }
                     let cuts = cuts * scale
                         + if cuts > 0 {
-                            weight(&scan, side, slot, start, finish)
+                            weight(scan, side, slot, start, finish)
                         } else {
                             0
                         };
@@ -602,8 +635,12 @@ impl Destination {
                 target: self.target,
                 turn: if i == root { 0 } else { ys[i] },
                 sign: 2 * side as i32 - 1,
-                ..Bundle::default()
+                fixed: 0,
+                lane: 0,
+                ..scratch.spare.pop().unwrap_or_default()
             };
+            b.taps.clear();
+            b.members.clear();
             b.taps.push(ys[i]);
             for &(y, _, member) in &self.pins {
                 if ys[i] < y && y <= ys[j] {
@@ -886,12 +923,12 @@ fn detach(local: &[Bundle], source: usize, y: i32, edge: usize) -> Vec<Bundle> {
 
 // Rails are inserted from the outside in. Branches of one tree must
 // meet at a tap and may never cut through one another.
-fn planar(insert: &mut [(Bundle, usize)]) -> bool {
-    insert.sort_by_key(|(b, slot)| std::cmp::Reverse((b.sign, *slot)));
+fn planar<T: Borrow<Bundle>>(insert: &mut [(T, usize)]) -> bool {
+    insert.sort_by_key(|(b, slot)| std::cmp::Reverse((b.borrow().sign, *slot)));
     insert.iter().enumerate().all(|(i, (a, _))| {
         insert[..i]
             .iter()
-            .all(|(b, _)| b.sign != a.sign || b.cuts(a) == 0)
+            .all(|(b, _)| b.borrow().sign != a.borrow().sign || b.borrow().cuts(a.borrow()) == 0)
     })
 }
 
@@ -1004,6 +1041,7 @@ fn rebranch<const BOUNDED: bool>(
     allowance: &mut Allowance,
 ) {
     let mut scratch = Default::default();
+    let mut ends = vec![];
     let last_row = if BOUNDED {
         order.iter().map(|d| d.last / stride).max().unwrap_or(0)
     } else {
@@ -1188,12 +1226,13 @@ fn rebranch<const BOUNDED: bool>(
                     }
                     let base = minimum - slots.get(idx).map_or(0, |p| p.0);
                     let unchanged = || {
-                        rest.iter()
-                            .zip(&slots)
-                            .enumerate()
-                            .filter(|(j, _)| *j != idx)
-                            .map(|(_, (b, &(_, k)))| (b.clone(), k))
-                            .collect::<Vec<_>>()
+                        let mut out = Vec::with_capacity(rest.len() + 2);
+                        for (j, (b, &(_, slot))) in rest.iter().zip(&slots).enumerate() {
+                            if j != idx {
+                                out.push((b, slot));
+                            }
+                        }
+                        out
                     };
                     child.sign = sign;
                     let original = &rest[idx];
@@ -1221,7 +1260,7 @@ fn rebranch<const BOUNDED: bool>(
                         let (extra, k) = estimate(&parent, old + 1 - base);
                         if base + extra <= old {
                             let mut built = unchanged();
-                            built.push((parent.clone(), k));
+                            built.push((&parent, k));
                             consider::<BOUNDED>(
                                 stride,
                                 rails,
@@ -1239,7 +1278,7 @@ fn rebranch<const BOUNDED: bool>(
                     // Price the two ends separately. Only connect compatible
                     // gaps whose combined lower bound can still win.
                     if BOUNDED && (fixed == 0 || fixed == original.sign) && old >= minimum {
-                        let mut ends = vec![];
+                        ends.clear();
                         let side = usize::from(original.sign > 0);
                         let outer = &idxs[side];
                         let bridge = &idxs[1 - side];
@@ -1283,6 +1322,9 @@ fn rebranch<const BOUNDED: bool>(
                         let mut bottom = child.clone();
                         bottom.sign = original.sign;
                         for &(u, ui, masks, price) in candidates {
+                            if ends.is_empty() {
+                                break;
+                            }
                             if y % stride == stride / 2 + 1 && u > y {
                                 break;
                             }
@@ -1326,11 +1368,12 @@ fn rebranch<const BOUNDED: bool>(
                                     continue;
                                 }
                                 let mut built = unchanged();
-                                let mut up = original.clone();
-                                add_turn(&mut up, v);
-                                built.push((up, k));
-                                built.push((mid.clone(), j));
-                                built.push((bottom.clone(), bx));
+                                parent.turn = original.turn;
+                                parent.taps.clone_from(&original.taps);
+                                add_turn(&mut parent, v);
+                                built.push((&parent, k));
+                                built.push((&mid, j));
+                                built.push((&bottom, bx));
                                 consider::<true>(
                                     stride,
                                     rails,
@@ -1404,8 +1447,8 @@ fn rebranch<const BOUNDED: bool>(
                             continue;
                         }
                         let mut built = unchanged();
-                        built.push((parent.clone(), k));
-                        built.push((child.clone(), slot));
+                        built.push((&parent, k));
+                        built.push((&child, slot));
                         consider::<BOUNDED>(
                             stride,
                             rails,
@@ -1510,7 +1553,7 @@ fn slide(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32, allowance:
                 }
                 let (q, p) = a.best_slot(&sides[usize::from(a.sign > 0)]);
                 fixed += q + a.spine_cost();
-                cached.push((a.clone(), p));
+                cached.push((a, p));
             }
             let mut left = b.clone();
             let mut right = local[j].clone();
@@ -1547,9 +1590,10 @@ fn slide(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32, allowance:
                 if r + q >= room {
                     continue;
                 }
-                let mut built = cached.clone();
-                built.push((left.clone(), k));
-                built.push((right.clone(), m));
+                let mut built = Vec::with_capacity(cached.len() + 2);
+                built.extend_from_slice(&cached);
+                built.push((&left, k));
+                built.push((&right, m));
                 consider::<true>(
                     stride,
                     rails,
@@ -1605,7 +1649,7 @@ fn consider<const BOUNDED: bool>(
     stride: i32,
     rails: &[Bundle],
     sides: &[Vec<&Bundle>; 2],
-    mut built: Vec<(Bundle, usize)>,
+    mut built: Vec<(&Bundle, usize)>,
     picked: &mut Vec<(Bundle, usize)>,
     (old, second): (&mut usize, &mut usize),
     allowance: &mut Allowance,
@@ -1653,35 +1697,48 @@ fn consider<const BOUNDED: bool>(
         }
     }
     if BOUNDED || score < (*old, *second) {
-        *picked = built;
+        *picked = built.into_iter().map(|(b, k)| (b.clone(), k)).collect();
         (*old, *second) = score;
     }
 }
 
-fn score_tree(
+// Score references to trial rails directly. Only the accepted tree
+// needs to own its tap and feeder arrays.
+trait Rail {
+    fn rail(&self) -> &Bundle;
+}
+impl Rail for Bundle {
+    fn rail(&self) -> &Bundle {
+        self
+    }
+}
+impl<T: Borrow<Bundle>> Rail for (T, usize) {
+    fn rail(&self) -> &Bundle {
+        self.0.borrow()
+    }
+}
+fn score_tree<T: Borrow<Bundle>>(
     stride: i32,
     rails: &[Bundle],
     sides: &[Vec<&Bundle>; 2],
-    built: &[(Bundle, usize)],
+    built: &[(T, usize)],
     limit: (usize, usize),
 ) -> (usize, usize) {
-    let tree: Vec<_> = built.iter().map(|p| p.0.clone()).collect();
     let mut score = (0, 0);
     for (b, slot) in built {
+        let b = b.borrow();
         if b.spine_cost() > 0 {
             score.0 += 1;
-            score.1 += traffic(&tree, b, b.turn) * stem(rails, b.turn, stride);
+            score.1 += traffic(built, b, b.turn) * stem(rails, b.turn, stride);
         }
         for (k, &a) in sides[usize::from(b.sign > 0)].iter().enumerate() {
             if a.start() >= b.end() || b.start() >= a.end() {
                 continue;
             }
             if k < *slot {
-                score.0 += b.cuts(a);
-                score.1 += trace(&tree, b, rails, a);
+                score.1 += trace(built, b, rails, a, &mut score.0);
             } else {
-                score.0 += a.cuts(b);
-                score.1 += trace(rails, a, &tree, b);
+                score.1 += trace(rails, a, built, b, &mut score.0);
             }
             if score >= limit {
                 return limit;
@@ -1695,14 +1752,14 @@ fn score_tree(
 // entire branch, an intermediate horizontal tap only its own feeders.
 // Each child changes sides at its own unique turn on the way to the root.
 #[inline(always)]
-fn traffic(rails: &[Bundle], b: &Bundle, y: i32) -> usize {
+fn traffic(rails: &[impl Rail], b: &Bundle, y: i32) -> usize {
     if b.members.len() == 1 && b.taps.len() == 2 && b.start() != b.end() {
         return usize::from(b.start() <= y && y <= b.end());
     }
     branch_traffic(rails, b, y)
 }
 
-fn branch_traffic(rails: &[Bundle], b: &Bundle, y: i32) -> usize {
+fn branch_traffic(rails: &[impl Rail], b: &Bundle, y: i32) -> usize {
     let root = if b.taps.contains(&b.target) {
         b.target
     } else {
@@ -1716,7 +1773,7 @@ fn branch_traffic(rails: &[Bundle], b: &Bundle, y: i32) -> usize {
         }
         n += if b.taps.len() == b.members.len() + 1 {
             1
-        } else if let Some(branch) = rails.iter().find(|a| {
+        } else if let Some(branch) = rails.iter().map(Rail::rail).find(|a| {
             a.target == b.target && a.sign != b.sign && a.turn == t && !a.taps.contains(&a.target)
         }) {
             traffic(rails, branch, t)
@@ -1726,16 +1783,27 @@ fn branch_traffic(rails: &[Bundle], b: &Bundle, y: i32) -> usize {
     }
     n
 }
-fn trace(a: &[Bundle], outer: &Bundle, b: &[Bundle], inner: &Bundle) -> usize {
-    if outer.start() >= inner.end() || inner.start() >= outer.end() {
+#[inline(always)]
+fn trace(
+    a: &[impl Rail],
+    outer: &Bundle,
+    b: &[impl Rail],
+    inner: &Bundle,
+    sites: &mut usize,
+) -> usize {
+    let low = inner.start();
+    let high = inner.end();
+    if outer.start() >= high || low >= outer.end() {
         return 0;
     }
-    outer
-        .taps
-        .iter()
-        .filter(|&&y| inner.start() < y && y < inner.end())
-        .map(|&y| traffic(a, outer, y) * traffic(b, inner, y))
-        .sum()
+    let mut total = 0;
+    for &y in &outer.taps {
+        if low < y && y < high {
+            *sites += 1;
+            total += traffic(a, outer, y) * traffic(b, inner, y);
+        }
+    }
+    total
 }
 // Crossing a shared incoming stem also crosses every return already joined there.
 fn stem(rails: &[Bundle], y: i32, stride: i32) -> usize {
@@ -1757,7 +1825,7 @@ fn pair_count(rails: &[Bundle], stride: i32) -> usize {
         }
         for a in &rails[..i] {
             if a.sign == b.sign && a.target != b.target {
-                count += trace(rails, b, rails, a);
+                count += trace(rails, b, rails, a, &mut 0);
             }
         }
     }
@@ -1780,8 +1848,7 @@ fn pressure(stride: i32, rails: &[Bundle], target: i32) -> (usize, usize) {
                 continue;
             }
             let (outer, inner) = if j < i { (b, a) } else { (a, b) };
-            cost.0 += outer.cuts(inner);
-            cost.1 += trace(rails, outer, rails, inner);
+            cost.1 += trace(rails, outer, rails, inner, &mut cost.0);
         }
     }
     cost
@@ -1936,6 +2003,40 @@ fn reduce_pairs<const BOUNDED: bool>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reused_rails_forget_old_feeders_and_turns() {
+        let mut sweep = Sweep::default();
+        sweep.spare.push(Bundle {
+            sign: 1,
+            lane: 9,
+            fixed: 1,
+            target: 10,
+            turn: 20,
+            taps: vec![10, 20, 30],
+            members: vec![(2, 0, Exit::Right)],
+        });
+        let next = Bundle {
+            target: 40,
+            sign: -1,
+            taps: vec![40, 50],
+            ..Default::default()
+        };
+        let moved = sweep.copy_rail(&next);
+        assert_eq!(
+            (
+                moved.target,
+                moved.sign,
+                moved.turn,
+                moved.fixed,
+                moved.lane
+            ),
+            (40, -1, 0, 0, 0)
+        );
+        assert!(moved.members.is_empty());
+        assert_eq!(moved.taps, next.taps);
+        assert!(sweep.spare.is_empty());
+    }
 
     #[test]
     fn crossing_savings_cannot_be_spent_twice_or_borrowed() {

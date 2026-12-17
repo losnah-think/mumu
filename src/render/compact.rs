@@ -46,8 +46,8 @@ pub(super) fn pack(
     pack_with_margin(d, links, boxes, wires, 10);
 }
 
-// Dense returns reserve ten pixels between vertical rails for an
-// eight-pixel bridge and protect the odd-width guard label at its far edge.
+// Keep the full clearance on the side facing the boxes. Dense outer
+// rails with a three-pixel bridge need seven pixels between centres.
 pub(super) fn pack_with_margin(
     d: &Diagram,
     links: &[(usize, usize, &str)],
@@ -86,7 +86,7 @@ pub(super) fn pack_with_margin(
         y.keep(
             b.y,
             b.ry + if margin == 1 {
-                4
+                2
             } else if margin == 2 {
                 7
             } else {
@@ -101,16 +101,24 @@ pub(super) fn pack_with_margin(
     }
     for (&(i, _, text), w) in links.iter().zip(wires.iter().flatten()) {
         for &(px, py) in &w.points {
-            x.keep(
-                px,
-                if margin == 1 {
-                    4
-                } else if margin == 2 {
-                    5
+            if margin == 1 && px != 0 {
+                if px > 0 {
+                    x.bands.push((px - 4, px + 3));
                 } else {
-                    wire
-                },
-            );
+                    x.bands.push((px - 3, px + 4));
+                }
+            } else {
+                x.keep(
+                    px,
+                    if margin == 1 {
+                        4
+                    } else if margin == 2 {
+                        5
+                    } else {
+                        wire
+                    },
+                );
+            }
             y.keep(py, wire);
         }
         for s in w.points.windows(2) {

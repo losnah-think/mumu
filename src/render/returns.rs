@@ -515,8 +515,8 @@ impl Plan {
                     && !n.properties.contains_key("ink.rankGap")
             })
         {
-            return (main + guard_space / 2 - if review { 19 } else { 23 })
-                .max(side + guard_space / 2 - if review { 2 } else { 12 });
+            return (main + guard_space / 2 - if review { 22 } else { 31 })
+                .max(side + guard_space / 2 - if review { 5 } else { 15 });
         }
         if (review || !self.bends.tracks.is_empty())
             && d.nodes.first().is_some_and(|node| {
@@ -638,15 +638,16 @@ impl Bundle {
     }
 
     // Only the outer rail's horizontal legs cut across the inner rail.
+    #[inline(always)]
     fn cuts(&self, inner: &Self) -> usize {
         if let [a, b] = self.taps[..] {
             let l = inner.start();
             let r = inner.end();
-            return usize::from(l < a && a < r) + usize::from(l < b && b < r);
+            return usize::from((l < a) & (a < r)) + usize::from((l < b) & (b < r));
         }
         self.taps
             .iter()
-            .filter(|&&t| inner.start() < t && t < inner.end())
+            .filter(|&&t| (inner.start() < t) & (t < inner.end()))
             .count()
     }
 
@@ -980,7 +981,7 @@ fn destinations(rows: &[Row], links: &[Link], rank: &[i32]) -> Vec<Destination> 
 fn add_turns(entries: &mut [Destination], rows: &[Row], links: &[Link], rank: &[i32], late: bool) {
     let stride = rank_stride(rows, links);
     for d in entries {
-        let mut extra = vec![];
+        let mut extra = Vec::with_capacity(d.options.len() * 8);
         for pair in &d.options {
             for src in 0..2 {
                 let Some(end) = pair[src].members.iter().map(|m| rank[rows[m.0].main]).min() else {
@@ -1025,13 +1026,25 @@ fn add_turns(entries: &mut [Destination], rows: &[Row], links: &[Link], rank: &[
                     .chain(std::iter::once(-1 - d.target))
                     .chain(gaps)
                 {
-                    let mut twin = pair.clone();
-                    twin[src].taps.retain(|&t| t != d.target);
-                    for rail in &mut twin {
-                        rail.taps.push(y);
-                        rail.taps.sort_unstable();
-                        rail.turn = y;
-                    }
+                    // Insert the new turn into the already ordered taps.
+                    // The departing side replaces its old destination tap.
+                    let twin = [0, 1].map(|side| {
+                        let b = &pair[side];
+                        let taps = &b.taps[usize::from(side == src)..];
+                        let split = taps.partition_point(|&t| t < y);
+                        let mut points = Vec::with_capacity(taps.len() + 1);
+                        points.extend_from_slice(&taps[..split]);
+                        points.push(y);
+                        points.extend_from_slice(&taps[split..]);
+                        Bundle {
+                            taps: points,
+                            turn: y,
+                            members: b.members.clone(),
+                            target: b.target,
+                            sign: b.sign,
+                            ..Bundle::default()
+                        }
+                    });
                     extra.push(twin);
                 }
             }
@@ -1201,7 +1214,7 @@ fn spine_wires(d: &Diagram, links: &[Link], boxes: &[Bounds], plan: &Plan) -> Ve
             let label_width = label.w;
             // The return label must clear the approval stem and fit vertically.
             let clearance = if plan.refined {
-                (label_width / 2 + 16).max(45)
+                (label_width / 2 + 13).max(42)
             } else {
                 (label_width / 2 + 28).max(57)
             };
@@ -1462,6 +1475,9 @@ fn join_early(paths: &mut [Option<Wire>], links: &[Link], rails: &[i32], extent:
                 continue;
             }
             let other = &wire.as_ref().unwrap().points;
+            if other.last() != p.last() {
+                continue;
+            }
             for (j, w) in other.windows(2).enumerate() {
                 let [(u, z), (v, t)] = [w[0], w[1]];
                 if z != t
@@ -1488,6 +1504,22 @@ fn join_early(paths: &mut [Option<Wire>], links: &[Link], rails: &[i32], extent:
                         // A sibling must lead in the same direction after the join.
                         if v == x && other.get(j + 2).is_none_or(|&(_, b)| b != p[i + 2].1) {
                             break;
+                        }
+                        // Sharing a busier horizontal can save a bridge
+                        // yet cross more individual paths. Check the part
+                        // between the earlier turn and the old vertical.
+                        if v == x {
+                            let count = |row| {
+                                lanes
+                                    .iter()
+                                    .filter(|&&(r, l, h)| {
+                                        a.min(x) < r && r < a.max(x) && l < row && row < h
+                                    })
+                                    .count()
+                            };
+                            if count(z) > count(y) {
+                                break;
+                            }
                         }
                         choice = Some((k, j, a, z));
                         near = (y - z).abs();
@@ -1613,9 +1645,10 @@ pub(super) fn crossings(
         .map(|(&x, &y)| y - x)
         .min()
         .unwrap_or(16);
+    let dot = if gap < 8 { 3 } else { 4 };
     for ((x, y), i) in joins {
         let color = wires[i].as_ref().unwrap().color;
-        write!(canvas.body,r#"<circle data-flow-join="{x} {y}" cx="{x}" cy="{y}" r="4" fill="{color}" pointer-events="none"/>"#).unwrap();
+        write!(canvas.body,r#"<circle data-flow-join="{x} {y}" cx="{x}" cy="{y}" r="{dot}" fill="{color}" pointer-events="none"/>"#).unwrap();
     }
     let mut previous = None;
     for (x, y, i) in bridges {

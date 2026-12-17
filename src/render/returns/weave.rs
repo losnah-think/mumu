@@ -235,28 +235,22 @@ impl Destination {
         }
         let mut root = ys.len();
         ys.push(self.target);
+        // Classify both sides of the incoming stem while selecting a row.
+        // They are already ordered, so only occupied gaps need merging.
+        let both = lookup.is_none() || pass % 4 == 3;
+        let early = pass % 4 == 1;
         for i in 0..samples {
             let row = if span == samples {
                 i
             } else {
                 (i * (span - 1) + pass as i32 % (samples - 1)) / (samples - 1)
             };
-            ys.push(self.target + (row + 1) * stride - 1 - self.target / stride);
-        }
-        // Incoming returns can join the vertical approval above the gate.
-        // Sample both sides of that junction, but never turn across this
-        // return's own incoming stem. The final sweep tries both orders.
-        let step = 1 + count;
-        let taken = ys.len();
-        for a in root + 1..taken {
-            let t = ys[a] / stride * stride + step;
-            if t <= self.target + stride / 2 {
-                continue;
+            let y = self.target + row * stride;
+            if row > 0 && (both || early) {
+                ys.push(y + 1 + count);
             }
-            if lookup.is_none() || pass % 4 == 3 {
-                ys.push(t);
-            } else if pass % 4 == 1 {
-                ys[a] = t;
+            if row == 0 || both || !early {
+                ys.push(y + stride - 1 - count);
             }
         }
         // Also try the opposite ordering where several routes change
@@ -265,12 +259,14 @@ impl Destination {
             // In the final sweeps we keep other destinations fixed.
             // Adjacent free ranks allow a turn on either side of a busy
             // track without sharing its horizontal segment.
-            let busy: BTreeSet<_> = sides
+            let mut busy: Vec<_> = sides
                 .iter()
                 .flatten()
                 .map(|b| b.turn)
                 .filter(|&v| v > 0 && v < self.last)
                 .collect();
+            busy.sort_unstable();
+            busy.dedup();
             if busy.len() > 128 {
                 return vec![];
             }
@@ -283,9 +279,16 @@ impl Destination {
             }
             ys.sort_unstable();
             ys.dedup();
-            ys.retain(|y| !busy.contains(y));
+            let mut next = 0;
+            ys.retain(|y| {
+                while next < busy.len() && busy[next] < *y {
+                    next += 1;
+                }
+                busy.get(next) != Some(y)
+            });
             root = ys.partition_point(|&y| y < self.target);
         } else if let Some(extra) = self.early {
+            let before = ys.len();
             for rail in sides.iter().flatten() {
                 if self.target < rail.turn && rail.turn < self.last {
                     let early = (rail.turn / stride) * stride + extra;
@@ -294,10 +297,10 @@ impl Destination {
                     }
                 }
             }
-            ys.sort_unstable();
-            ys.dedup();
-        } else if ys.len() != taken {
-            ys.sort_unstable();
+            if ys.len() != before {
+                ys.sort_unstable();
+                ys.dedup();
+            }
         }
         ys.push(self.last);
         let end = ys.len() - 1;
@@ -335,15 +338,16 @@ impl Destination {
         // The caller verifies both exact counts on the reconstructed paths.
         let scale = if WEIGHTED { scale } else { 1 };
         let limit = limit * scale;
-        let weight = |scan: &Bundle, rs: &[&Bundle], slot: usize| {
+        let weight = |scan: &Bundle, side: usize, slot: usize, a: usize, b: usize| {
             if !WEIGHTED {
                 return 0;
             }
             let mut value = 0;
             let tail = |y| self.pins.len() - self.pins.partition_point(|p| p.0 < y);
-            for (k, b) in rs.iter().enumerate() {
+            let rs = &sides[side];
+            let mut add = |k: usize, b: &Bundle| {
                 if b.end() <= scan.start() || scan.end() <= b.start() {
-                    continue;
+                    return;
                 }
                 if k < slot {
                     for &y in &scan.taps {
@@ -363,11 +367,39 @@ impl Destination {
                         }
                     }
                 }
+            };
+            if idx[side].valid {
+                let mut bits = idx[side].crossings(a, b, scan, slot);
+                while bits != 0 {
+                    let k = bits.trailing_zeros() as usize;
+                    add(k, rs[k]);
+                    bits &= bits - 1;
+                }
+            } else {
+                for (k, b) in rs.iter().enumerate() {
+                    add(k, b);
+                }
             }
             value
         };
         let flow: Vec<_> = if WEIGHTED {
-            ys.iter().map(|&y| stem(rails, y, stride)).collect()
+            // Several candidate turns can cross the same stem.
+            // Count the attached feeders once per row.
+            let mut stems = vec![1usize; (self.last / stride) as usize + 1];
+            for b in rails {
+                if let Some(n) = stems.get_mut((b.target / stride) as usize) {
+                    *n += b.members.len();
+                }
+            }
+            ys.iter()
+                .map(|&y| {
+                    if y <= 0 || y >= BOTTOM || y % stride >= stride / 2 {
+                        1
+                    } else {
+                        stems[(y / stride) as usize]
+                    }
+                })
+                .collect()
         } else {
             vec![]
         };
@@ -409,36 +441,39 @@ impl Destination {
                 continue;
             }
             let mut best = [impossible; 2];
-            let mut cursor = first;
             let mut need = [0u64; 2];
-            let mut forced = 0;
-            for j in i.max(root) + 1..=end {
-                while cursor < self.pins.len() && self.pins[cursor].0 <= ys[j] {
-                    let (y, side, _) = self.pins[cursor];
-                    cursor += 1;
-                    if side != 0 {
-                        forced |= 1 << usize::from(side > 0);
+            // Between consecutive feeders the forced side and the set
+            // of unavoidable crossings stay fixed. Visit each gap once.
+            let mut extra = [0usize; 2];
+            let mut j = i.max(root) + 1;
+            for &(y, side, _) in &self.pins[first..] {
+                while j < end && ys[j] < y {
+                    let [l, r] = active[j];
+                    let [a, b] = bound_tail[j];
+                    best[0] = best[0]
+                        .min(1 + extra[0] + b + ((from[0] ^ l) | need[0]).count_ones() as usize);
+                    best[1] = best[1]
+                        .min(1 + extra[1] + a + ((from[1] ^ r) | need[1]).count_ones() as usize);
+                    j += 1;
+                }
+                if side != 0 {
+                    extra[usize::from(side < 0)] = impossible;
+                    if extra[0] != 0 && extra[1] != 0 {
+                        break;
                     }
-                    if y < ys[j] {
-                        let at = idx[0].ys.at(y);
-                        for k in 0..2 {
-                            if idx[k].valid {
-                                need[k] |= from[k] ^ idx[k].active(at);
-                            }
+                }
+                if y < ys[end] {
+                    let at = idx[0].ys.at(y);
+                    for k in 0..2 {
+                        if idx[k].valid {
+                            need[k] |= from[k] ^ idx[k].active(at);
                         }
                     }
                 }
-                if forced == 3 {
-                    break;
-                }
-                let prior = bound_tail[j];
-                for k in 0..2 {
-                    if forced == (2 >> k) {
-                        continue;
-                    }
-                    let bound = ((from[k] ^ active[j][k]) | need[k]).count_ones() as usize;
-                    best[k] = best[k].min(bound + usize::from(j < end) + prior[1 - k]);
-                }
+            }
+            for k in 0..2 {
+                best[k] = best[k]
+                    .min(extra[k] + ((from[k] ^ active[end][k]) | need[k]).count_ones() as usize);
             }
             bound_tail[i] = best;
         }
@@ -462,7 +497,7 @@ impl Destination {
                 let (cuts, slot) = idx[side].best(ends[i], ends[root], &scan, rs);
                 states[i][1 - side] = (
                     cuts * scale
-                        + weight(&scan, rs, slot)
+                        + weight(&scan, side, slot, ends[i], ends[root])
                         + usize::from(i > 0)
                             * (scale
                                 + if WEIGHTED {
@@ -538,7 +573,12 @@ impl Destination {
                     if prev + cuts * scale >= next[1 - side].0 {
                         continue;
                     }
-                    let cuts = cuts * scale + if cuts > 0 { weight(&scan, rs, slot) } else { 0 };
+                    let cuts = cuts * scale
+                        + if cuts > 0 {
+                            weight(&scan, side, slot, start, finish)
+                        } else {
+                            0
+                        };
                     if prev + cuts < next[1 - side].0 {
                         next[1 - side] = (prev + cuts, i, slot);
                         if j == end {
@@ -744,28 +784,37 @@ pub(super) fn refine(
     }
     order.reverse();
     for d in &order {
-        reduce_pairs(d, &mut best, stride, None);
+        reduce_pairs::<false>(d, &mut best, stride, None, &mut Allowance::default());
     }
-    rebranch(&order, &mut best, stride);
+    rebranch::<false>(&order, &mut best, stride, &mut Allowance::default());
     order.reverse();
-    rebranch(&order, &mut best, stride);
+    rebranch::<false>(&order, &mut best, stride, &mut Allowance::default());
     // A congested branch may spend one saved site only if this removes
     // more than five individual crossings. Charge each move immediately.
     let mut saved = initial.saturating_sub(cost(&best));
     for d in &order {
-        reduce_pairs(d, &mut best, stride, Some(&mut saved));
+        reduce_pairs::<false>(
+            d,
+            &mut best,
+            stride,
+            Some(&mut saved),
+            &mut Allowance::default(),
+        );
     }
+    // Freeze the pair and centre counts of the first feasible plan.
+    // Later moves may reuse reductions, never borrow from future moves.
+    let mut allowance = Allowance::default();
     for _ in 0..2 {
         let prior = cost(&best);
         if prior == 0 {
             break;
         }
         order.reverse();
-        slide(&order, &mut best, stride);
+        slide(&order, &mut best, stride, &mut allowance);
         for d in &order {
-            reduce_pairs(d, &mut best, stride, None);
+            reduce_pairs::<true>(d, &mut best, stride, None, &mut allowance);
         }
-        rebranch(&order, &mut best, stride);
+        rebranch::<true>(&order, &mut best, stride, &mut allowance);
         if prior == cost(&best) {
             break;
         }
@@ -937,14 +986,31 @@ fn graft(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
     }
 }
 
+fn add_turn(rail: &mut Bundle, y: i32) {
+    rail.taps.insert(rail.taps.partition_point(|&t| t < y), y);
+    if rail.turn == 0 && rail.members.is_empty() {
+        rail.turn = y;
+    }
+}
+
 // A previously shared return can still trap a feeder behind another
 // branch. Detach one feeder at a time, try every surviving parent and
 // each free gap, and compare complete trees before committing the move.
 // A direct rejection starts upwards. Holds retain their original side.
-fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
+fn rebranch<const BOUNDED: bool>(
+    order: &[Destination],
+    rails: &mut Vec<Bundle>,
+    stride: i32,
+    allowance: &mut Allowance,
+) {
     let mut scratch = Default::default();
+    let last_row = if BOUNDED {
+        order.iter().map(|d| d.last / stride).max().unwrap_or(0)
+    } else {
+        0
+    };
     for entry in order {
-        if !(2..=96).contains(&entry.pins.len()) {
+        if !(if BOUNDED { 1 } else { 2 }..=96).contains(&entry.pins.len()) {
             continue;
         }
         let target = entry.target;
@@ -961,8 +1027,20 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
                 sides[usize::from(b.sign > 0)].push(b);
             }
         }
+        // Keep the turn limit fixed while trying alternatives for one target.
+        let turn_budget = if BOUNDED {
+            allowance.turns + local.iter().map(Bundle::spine_cost).sum::<usize>()
+        } else {
+            usize::MAX
+        };
         let mut picked = Vec::new();
-        let used = |u: i32| rails.iter().any(|b| b.turn == u);
+        let mut busy: Vec<_> = rails
+            .iter()
+            .filter_map(|b| (b.turn != 0).then_some(b.turn))
+            .collect();
+        busy.sort_unstable();
+        busy.dedup();
+        let used = |u: i32| busy.binary_search(&u).is_ok();
         let cap = -1 - target;
         let mut gaps = vec![];
         if !used(cap) {
@@ -971,31 +1049,94 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
         let mut pts = vec![cap, target];
         pts.extend(entry.pins.iter().map(|p| p.0));
         for b in &local {
-            pts.extend(b.taps.iter().copied().filter(|&y| y < BOTTOM));
+            pts.extend(b.taps.iter().copied().filter(|&y| BOUNDED || y < BOTTOM));
         }
         for row in 0..entry.last / stride {
             let mut u = (row + 1) * stride - 1 - target / stride;
             while u % stride > stride / 2 + 4 && used(u) {
                 u -= 1;
             }
-            if u % stride > stride / 2 + 3 && !used(u) {
+            if u % stride > stride / 2 + 3 {
                 gaps.push(u);
                 pts.push(u);
             }
         }
+        if BOUNDED {
+            for row in 0..=last_row {
+                let rank = row * stride + 1 + target / stride;
+                if row * stride != target {
+                    gaps.push(rank);
+                }
+                if row >= entry.last / stride {
+                    let rank = (row + 1) * stride - 1 - target / stride;
+                    gaps.push(rank);
+                }
+            }
+            gaps.push(i32::MAX - target / stride);
+            for &turn in &busy {
+                for rank in [turn.saturating_sub(1), turn.saturating_add(1)] {
+                    if rank != 0
+                        && (!(0..BOTTOM).contains(&rank)
+                            || rank % stride != 0
+                                && (rank % stride > stride / 2 + 2
+                                    || rank % stride < stride / 2
+                                        && rank / stride != target / stride))
+                    {
+                        gaps.push(rank);
+                    }
+                }
+            }
+            gaps.sort_unstable();
+            gaps.dedup();
+            let mut next = 0;
+            gaps.retain(|u| {
+                while next < busy.len() && busy[next] < *u {
+                    next += 1;
+                }
+                busy.get(next) != Some(u)
+            });
+            pts.extend_from_slice(&gaps);
+        }
         pts.sort_unstable();
         pts.dedup();
+
         let grid = Grid::new(pts, stride);
         let idxs = indexes(&grid, &sides, &mut scratch);
+        let mut caps = vec![];
+        let gaps: Vec<_> = gaps
+            .iter()
+            .map(|&u| {
+                let at = grid.at(u);
+                let before = [idxs[0].active(at), idxs[1].active(at)];
+                let row = (u, at, before, usize::from((1..BOTTOM).contains(&u)));
+                if BOUNDED && row.3 == 0 {
+                    caps.push(row);
+                }
+                row
+            })
+            .collect();
         let estimate = |b: &Bundle, limit: usize| {
             let k = usize::from(b.sign > 0);
-            if b.end() >= BOTTOM {
+            if !BOUNDED && b.end() >= BOTTOM {
                 b.best_slot(&sides[k])
             } else {
                 idxs[k].pair(b, &sides[k], limit)
             }
         };
+        // The trial rails are cloned only when a candidate can compete.
+        let mut child = Bundle {
+            target,
+            taps: vec![0, 0],
+            members: Vec::with_capacity(1),
+            ..Default::default()
+        };
+        let mut parent = Bundle {
+            target,
+            ..Default::default()
+        };
         for &(y, fixed, member) in &entry.pins {
+            child.members.clear();
+            child.members.push(member);
             let source = local
                 .iter()
                 .position(|b| b.members.contains(&member))
@@ -1007,13 +1148,21 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
                     b.turn = *b.taps.iter().find(|&&y| y != target).unwrap();
                 }
             }
+            let turns = if BOUNDED {
+                rest.iter().map(Bundle::spine_cost).sum::<usize>()
+            } else {
+                0
+            };
+            if turns > turn_budget {
+                continue;
+            }
             // Adding a tap can only extend the parent or add another
             // crossing. Price each surviving branch once, before considering
             // any parent, and reserve that lower bound while pricing a child.
             let slots: Vec<_> = rest
                 .iter()
                 .map(|b| {
-                    let (cost, k) = b.best_slot(&sides[usize::from(b.sign > 0)]);
+                    let (cost, k) = estimate(b, usize::MAX);
                     (cost + b.spine_cost(), k)
                 })
                 .collect();
@@ -1038,94 +1187,233 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
                         continue;
                     }
                     let base = minimum - slots.get(idx).map_or(0, |p| p.0);
-                    let cached: Vec<_> = rest
-                        .iter()
-                        .zip(&slots)
-                        .enumerate()
-                        .filter(|(j, _)| *j != idx)
-                        .map(|(_, (b, &(_, k)))| (b.clone(), k))
-                        .collect();
-                    let mut child = Bundle {
-                        target,
-                        sign,
-                        turn: 0,
-                        taps: vec![0, y],
-                        members: vec![member],
-                        ..Default::default()
+                    let unchanged = || {
+                        rest.iter()
+                            .zip(&slots)
+                            .enumerate()
+                            .filter(|(j, _)| *j != idx)
+                            .map(|(_, (b, &(_, k)))| (b.clone(), k))
+                            .collect::<Vec<_>>()
                     };
-                    let mut parent = rest[idx].clone();
-                    let base = base + parent.spine_cost();
+                    child.sign = sign;
+                    let original = &rest[idx];
+                    let base = base + original.spine_cost();
                     if base > old {
                         continue;
                     }
-                    let mut direct = parent.clone();
-                    let root = if direct.taps.contains(&target) {
+                    parent.sign = original.sign;
+                    parent.fixed = original.fixed;
+                    parent.lane = original.lane;
+                    parent.members.clone_from(&original.members);
+                    let root = if original.taps.contains(&target) {
                         target
                     } else {
-                        direct.turn
+                        original.turn
                     };
-                    if (fixed == 0 || fixed == direct.sign)
+                    if (fixed == 0 || fixed == original.sign)
                         && (y % stride != stride / 2 + 1 || root < y)
                     {
-                        direct.taps.push(y);
-                        direct.taps.sort_unstable();
-                        direct.members.push(member);
-                        let (extra, k) = estimate(&direct, old + 1 - base);
+                        parent.turn = original.turn;
+                        parent.taps.clone_from(&original.taps);
+                        let pos = parent.taps.partition_point(|&v| v < y);
+                        parent.taps.insert(pos, y);
+                        parent.members.push(member);
+                        let (extra, k) = estimate(&parent, old + 1 - base);
                         if base + extra <= old {
-                            let mut built = cached.clone();
-                            built.push((direct, k));
-                            consider(
+                            let mut built = unchanged();
+                            built.push((parent.clone(), k));
+                            consider::<BOUNDED>(
                                 stride,
                                 rails,
                                 &sides,
                                 built,
                                 &mut picked,
-                                &mut old,
-                                &mut second,
+                                (&mut old, &mut second),
+                                allowance,
                             );
+                        }
+                        parent.members.pop();
+                    }
+                    // Both ends are on the same side. A detour on the
+                    // other side can avoid a whole stack of crossing rails.
+                    // Price the two ends separately. Only connect compatible
+                    // gaps whose combined lower bound can still win.
+                    if BOUNDED && (fixed == 0 || fixed == original.sign) && old >= minimum {
+                        let mut ends = vec![];
+                        let side = usize::from(original.sign > 0);
+                        let outer = &idxs[side];
+                        let bridge = &idxs[1 - side];
+                        let root_mask = outer.active(grid.at(original.start()));
+                        let source_mask = outer.active(grid.at(y));
+                        let candidates = if turns == turn_budget || minimum >= old {
+                            &caps
+                        } else {
+                            &gaps
+                        };
+                        for &(v, vi, masks, plus) in candidates {
+                            if outer.valid
+                                && original.end() < BOTTOM
+                                && base + plus + (root_mask ^ masks[side]).count_ones() as usize
+                                    > old
+                            {
+                                continue;
+                            }
+                            if minimum + plus > old
+                                || base + plus > old
+                                || turns + plus > turn_budget
+                            {
+                                continue;
+                            }
+                            parent.taps.clone_from(&original.taps);
+                            parent.turn = original.turn;
+                            add_turn(&mut parent, v);
+                            let (q, k) = estimate(&parent, old + 1 - base - plus);
+                            if base + plus + q <= old {
+                                ends.push((base + plus + q, v, k, vi, masks[1 - side], plus));
+                            }
+                        }
+                        ends.sort_by_key(|e| e.0);
+                        let mut mid = Bundle {
+                            target,
+                            sign,
+                            turn: 1,
+                            taps: vec![0, 0],
+                            ..Default::default()
+                        };
+                        let mut bottom = child.clone();
+                        bottom.sign = original.sign;
+                        for &(u, ui, masks, price) in candidates {
+                            if y % stride == stride / 2 + 1 && u > y {
+                                break;
+                            }
+                            if outer.valid
+                                && minimum
+                                    + price
+                                    + (source_mask ^ masks[side]).count_ones() as usize
+                                    > old
+                            {
+                                continue;
+                            }
+                            if minimum + price > old {
+                                continue;
+                            }
+                            bottom.turn = u;
+                            bottom.taps[0] = y.min(u);
+                            bottom.taps[1] = y.max(u);
+                            let (q, bx) = estimate(&bottom, old + 1 - price - minimum);
+                            if q + price + minimum > old {
+                                continue;
+                            }
+                            for &(p, v, k, vi, mask, plus) in &ends {
+                                let part = price + q + p;
+                                if part > old {
+                                    break;
+                                }
+                                if u == v
+                                    || turns + plus + price > turn_budget
+                                    || bridge.valid
+                                        && part + (mask ^ masks[1 - side]).count_ones() as usize
+                                            > old
+                                {
+                                    continue;
+                                }
+                                mid.taps[0] = u.min(v);
+                                mid.taps[1] = u.max(v);
+                                mid.turn = v;
+                                let (r, j) =
+                                    bridge.best(ui.min(vi), ui.max(vi), &mid, &sides[1 - side]);
+                                if r + part > old {
+                                    continue;
+                                }
+                                let mut built = unchanged();
+                                let mut up = original.clone();
+                                add_turn(&mut up, v);
+                                built.push((up, k));
+                                built.push((mid.clone(), j));
+                                built.push((bottom.clone(), bx));
+                                consider::<true>(
+                                    stride,
+                                    rails,
+                                    &sides,
+                                    built,
+                                    &mut picked,
+                                    (&mut old, &mut second),
+                                    allowance,
+                                );
+                            }
                         }
                     }
                     if fixed != 0 && fixed != sign {
                         continue;
                     }
-                    for &u in &gaps {
+                    // Interior turns spend one site and one spine crossing.
+                    // When either quota is exhausted, only caps remain.
+                    let candidates = if BOUNDED && (turns == turn_budget || minimum >= old) {
+                        &caps
+                    } else {
+                        &gaps
+                    };
+                    // Different endpoint masks force a cut at any depth.
+                    // Both bounds are valid before copying the trial taps.
+                    let side = usize::from(sign > 0);
+                    let own = &idxs[side];
+                    let y_at = grid.at(y);
+                    let source_mask = own.active(y_at);
+                    let other = &idxs[1 - side];
+                    let parent_mask = other.active(grid.at(original.start()));
+                    for &(u, at, masks, spine) in candidates {
                         if y % stride == stride / 2 + 1 && u > y {
                             break;
                         }
-                        let subtotal = base + usize::from(u > 0);
-                        let floor = minimum + usize::from(u > 0);
+                        let subtotal = base + spine;
+                        let floor = minimum + spine;
                         if floor > old {
+                            if BOUNDED {
+                                continue;
+                            }
                             break;
+                        }
+                        if own.valid {
+                            let cut = (source_mask ^ masks[side]).count_ones() as usize;
+                            if floor + cut > old {
+                                continue;
+                            }
+                            if other.valid
+                                && original.end() < BOTTOM
+                                && subtotal
+                                    + cut
+                                    + (parent_mask ^ masks[1 - side]).count_ones() as usize
+                                    > old
+                            {
+                                continue;
+                            }
                         }
                         child.taps[0] = y.min(u);
                         child.taps[1] = y.max(u);
                         child.turn = u;
-                        let (c, slot) = estimate(&child, old + 1 - floor);
+                        let (c, slot) = own.best(at.min(y_at), at.max(y_at), &child, &sides[side]);
                         let part = subtotal + c;
                         if floor + c > old {
                             continue;
                         }
-                        parent.taps.clone_from(&rest[idx].taps);
-                        let pos = parent.taps.partition_point(|&v| v < u);
-                        parent.taps.insert(pos, u);
-                        if rest[idx].turn == 0 && parent.members.is_empty() {
-                            parent.turn = u;
-                        }
+                        parent.taps.clone_from(&original.taps);
+                        parent.turn = original.turn;
+                        add_turn(&mut parent, u);
                         let (delta, k) = estimate(&parent, old + 1 - part);
                         if part + delta > old {
                             continue;
                         }
-                        let mut built = cached.clone();
+                        let mut built = unchanged();
                         built.push((parent.clone(), k));
                         built.push((child.clone(), slot));
-                        consider(
+                        consider::<BOUNDED>(
                             stride,
                             rails,
                             &sides,
                             built,
                             &mut picked,
-                            &mut old,
-                            &mut second,
+                            (&mut old, &mut second),
+                            allowance,
                         );
                     }
                 }
@@ -1144,8 +1432,9 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
 
 // Shift a junction together with every feeder below it. None of the other
 // destinations, taps or branch connections may move during the search.
-fn slide(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
+fn slide(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32, allowance: &mut Allowance) {
     let mut scratch = Default::default();
+    let last_row = order.iter().map(|d| d.last / stride).max().unwrap_or(0);
     for d in order {
         let target = d.target;
         if !rails.iter().any(|b| b.target == target && b.turn != 0) {
@@ -1170,15 +1459,21 @@ fn slide(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
         }
         busy.sort_unstable();
         busy.dedup();
-        let mut gaps = vec![-1 - target];
+        let mut gaps = vec![-1 - target, i32::MAX - target / stride];
         for t in &busy {
-            if (1..d.last).contains(t) {
+            if *t > BOTTOM && *t < i32::MAX - 1 {
+                gaps.extend([*t - 1, *t + 1]);
+            }
+            if *t < 0 && *t >= i32::MIN + 2 {
+                gaps.extend([*t - 2, *t - 1]);
+            }
+            if (1..BOTTOM).contains(t) {
                 gaps.extend([*t - 1, *t + 1].into_iter().filter(|u| {
                     u % stride > 0 && (u % stride < stride / 2 || u % stride > stride / 2 + 2)
                 }));
             }
         }
-        for row in 0..d.last / stride {
+        for row in 0..=last_row {
             gaps.push((row + 1) * stride - 1 - target / stride);
             gaps.push(row * stride + 1 + target / stride);
         }
@@ -1230,8 +1525,8 @@ fn slide(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
             let mut old = left.turn;
             fixed += right.spine_cost();
             for &t in &gaps {
-                if t > limit || fixed + usize::from(t > 0) > price {
-                    break;
+                if t > limit || fixed + usize::from((1..BOTTOM).contains(&t)) > price {
+                    continue;
                 }
                 if right.turn == old {
                     right.turn = t;
@@ -1243,7 +1538,7 @@ fn slide(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
                     a.taps.sort_unstable();
                 }
                 old = t;
-                let room = price + 1 - fixed - usize::from(t > 0);
+                let room = price + 1 - fixed - usize::from((1..BOTTOM).contains(&t));
                 let (q, k) = idx[side].pair(&left, &sides[side], room);
                 if q >= room {
                     continue;
@@ -1255,14 +1550,14 @@ fn slide(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
                 let mut built = cached.clone();
                 built.push((left.clone(), k));
                 built.push((right.clone(), m));
-                consider(
+                consider::<true>(
                     stride,
                     rails,
                     &sides,
                     built,
                     &mut chosen,
-                    &mut price,
-                    &mut pairs,
+                    (&mut price, &mut pairs),
+                    allowance,
                 );
             }
         }
@@ -1274,20 +1569,90 @@ fn slide(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
     }
 }
 
-fn consider(
+// A single intersection can carry several separate paths. Count these
+// independently of actual changes of side through the approval axis.
+#[derive(Default)]
+struct Allowance {
+    pairs: usize,
+    turns: usize,
+}
+impl Allowance {
+    fn accept(
+        &mut self,
+        before: (usize, usize),
+        after: (usize, usize),
+        old_turns: usize,
+        turns: usize,
+    ) -> bool {
+        // For tied site counts give a turn through the approval chain
+        // the weight of three outside path pairs. Both limits still apply.
+        let key = |(sites, pairs): (usize, usize), spine| (sites, pairs + 3 * spine, spine);
+        if after.1 > before.1 + self.pairs
+            || turns > old_turns + self.turns
+            || key(after, turns) >= key(before, old_turns)
+        {
+            return false;
+        }
+        self.pairs += before.1;
+        self.pairs -= after.1;
+        self.turns += old_turns;
+        self.turns -= turns;
+        true
+    }
+}
+
+fn consider<const BOUNDED: bool>(
     stride: i32,
     rails: &[Bundle],
     sides: &[Vec<&Bundle>; 2],
     mut built: Vec<(Bundle, usize)>,
     picked: &mut Vec<(Bundle, usize)>,
-    old: &mut usize,
-    second: &mut usize,
+    (old, second): (&mut usize, &mut usize),
+    allowance: &mut Allowance,
 ) {
     if !planar(&mut built) {
         return;
     }
-    let score = score_tree(stride, rails, sides, &built, (*old, *second));
-    if score < (*old, *second) {
+    let score = score_tree(
+        stride,
+        rails,
+        sides,
+        &built,
+        (*old + usize::from(BOUNDED), *second),
+    );
+    if BOUNDED {
+        if score.0 > *old || score.1 > *second + allowance.pairs {
+            return;
+        }
+        let target = built[0].0.target;
+        let prior = if picked.is_empty() {
+            rails
+                .iter()
+                .filter(|b| b.target == target)
+                .map(Bundle::spine_cost)
+                .sum::<usize>()
+        } else {
+            picked.iter().map(|b| b.0.spine_cost()).sum()
+        };
+        let next = built.iter().map(|b| b.0.spine_cost()).sum::<usize>();
+        // One tied placement may unblock the next destination. It
+        // must fit within the existing spans and introduce no exterior cap.
+        if score == (*old, *second) && prior == next && picked.is_empty() {
+            let previous = rails.iter().filter(|b| b.target == target);
+            if !previous.clone().all(|a| {
+                built
+                    .iter()
+                    .any(|(b, _)| a.sign == b.sign && b.start() >= a.start() && b.end() <= a.end())
+            }) || built.len() > previous.count()
+                || built.iter().any(|(b, _)| !(0..BOTTOM).contains(&b.turn))
+            {
+                return;
+            }
+        } else if !allowance.accept((*old, *second), score, prior, next) {
+            return;
+        }
+    }
+    if BOUNDED || score < (*old, *second) {
         *picked = built;
         (*old, *second) = score;
     }
@@ -1329,22 +1694,24 @@ fn score_tree(
 // Count actual paths on a shared segment. The root tap carries the
 // entire branch, an intermediate horizontal tap only its own feeders.
 // Each child changes sides at its own unique turn on the way to the root.
+#[inline(always)]
 fn traffic(rails: &[Bundle], b: &Bundle, y: i32) -> usize {
     if b.members.len() == 1 && b.taps.len() == 2 && b.start() != b.end() {
         return usize::from(b.start() <= y && y <= b.end());
     }
+    branch_traffic(rails, b, y)
+}
+
+fn branch_traffic(rails: &[Bundle], b: &Bundle, y: i32) -> usize {
     let root = if b.taps.contains(&b.target) {
         b.target
     } else {
         b.turn
     };
     let mut n = 0;
+    let on_tap = y != root && b.taps.contains(&y);
     for &t in &b.taps {
-        if t == root
-            || y < root.min(t)
-            || y > root.max(t)
-            || (y != root && t != y && b.taps.contains(&y))
-        {
+        if t == root || y < root.min(t) || y > root.max(t) || (t != y && on_tap) {
             continue;
         }
         n += if b.taps.len() == b.members.len() + 1 {
@@ -1421,11 +1788,12 @@ fn pressure(stride: i32, rails: &[Bundle], target: i32) -> (usize, usize) {
 }
 // With neighbours fixed, compare exact merges against the best multi-turn
 // path, avoiding turns claimed during the preceding polishing sweep.
-fn reduce_pairs(
+fn reduce_pairs<const BOUNDED: bool>(
     d: &Destination,
     rails: &mut Vec<Bundle>,
     stride: i32,
     savings: Option<&mut usize>,
+    allowance: &mut Allowance,
 ) {
     const PAIR_PENALTY: usize = 5;
     let weighted = savings.is_none();
@@ -1446,8 +1814,22 @@ fn reduce_pairs(
     let scale = if weighted { best.1 + 1 } else { PAIR_PENALTY };
     let weigh = best.1 > best.0 && scale <= 4096 && limit <= 4096;
     let mut chosen = vec![];
+    let mut prior = if BOUNDED {
+        rails
+            .iter()
+            .filter(|b| b.target == d.target)
+            .map(Bundle::spine_cost)
+            .sum::<usize>()
+    } else {
+        0
+    };
     let mut check = |insert: Vec<(Bundle, usize)>| {
-        if insert.is_empty() {
+        if insert.is_empty()
+            || BOUNDED
+                && insert
+                    .iter()
+                    .any(|(b, _)| b.turn < 0 && sides.iter().flatten().any(|a| a.turn == b.turn))
+        {
             return;
         }
         let score = score_tree(
@@ -1455,8 +1837,24 @@ fn reduce_pairs(
             rails,
             &sides,
             &insert,
-            if weighted { best } else { (limit, 0) },
+            if weighted && !BOUNDED {
+                best
+            } else {
+                (limit, 0)
+            },
         );
+        if BOUNDED {
+            if score.0 > best.0 || score.1 > best.1 + allowance.pairs {
+                return;
+            }
+            let next = insert.iter().map(|b| b.0.spine_cost()).sum::<usize>();
+            if allowance.accept(best, score, prior, next) {
+                prior = next;
+                chosen = insert;
+                best = score;
+            }
+            return;
+        }
         if score.0 < limit
             && (score.0 * scale + score.1, score.0) < (best.0 * scale + best.1, best.0)
         {
@@ -1540,6 +1938,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn crossing_savings_cannot_be_spent_twice_or_borrowed() {
+        let mut budget = Allowance::default();
+        // Saving a visible site cannot by itself permit a busier stem.
+        assert!(!budget.accept((3, 5), (2, 6), 1, 1));
+        assert!(!budget.accept((3, 5), (2, 3), 1, 2));
+        assert_eq!((budget.turns, budget.pairs), (0, 0));
+        assert!(budget.accept((4, 9), (3, 6), 2, 1));
+        assert_eq!((budget.turns, budget.pairs), (1, 3));
+        assert!(budget.accept((3, 6), (2, 9), 1, 2));
+        assert_eq!((budget.turns, budget.pairs), (0, 0));
+        assert!(!budget.accept((3, 6), (2, 9), 1, 2));
+    }
+
+    #[test]
+    fn equal_site_and_pair_counts_prefer_one_less_spine_crossing() {
+        let mut budget = Allowance::default();
+        assert!(budget.accept((2, 5), (2, 5), 2, 1));
+        assert_eq!((budget.turns, budget.pairs), (1, 0));
+        assert!(!budget.accept((2, 5), (2, 4), 1, 2));
+        assert!(!budget.accept((2, 5), (2, 6), 1, 0));
+    }
+
+    #[test]
     fn shift_shared_turn_with_both_feeders_and_preserve_forced_exits() {
         let a = (4, 0, Exit::Left);
         let b = (5, 1, Exit::Left);
@@ -1570,7 +1991,7 @@ mod tests {
             options_at: vec![],
         };
         assert_eq!(cost(&rails), 1);
-        slide(&[d], &mut rails, 100);
+        slide(&[d], &mut rails, 100, &mut Allowance::default());
         assert_eq!(cost(&rails), 0);
         assert!(rails[0].members == [a, b]);
         assert_eq!(rails[0].sign, -1);
@@ -1656,7 +2077,7 @@ mod tests {
             options_at: Vec::new(),
         };
         assert_eq!(cost(&rails), 1);
-        rebranch(&[d], &mut rails, 10);
+        rebranch::<false>(&[d], &mut rails, 10, &mut Allowance::default());
         assert_eq!((cost(&rails), pair_count(&rails, 10)), (0, 0));
         for (member, side) in [(free, -1), (fixed, 1)] {
             let b = rails.iter().find(|b| b.members.contains(&member)).unwrap();

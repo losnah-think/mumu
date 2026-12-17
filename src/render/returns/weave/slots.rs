@@ -79,15 +79,16 @@ pub(in super::super) struct Grid {
 impl Grid {
     pub(super) fn new(pts: Vec<i32>, stride: i32) -> Self {
         // Each row normally contains at most two pins and two turns.
-        // The first point is the cap above the spine. Extra turns in a
+        // All ranks below zero sit above the spine. Extra turns in a
         // busy gap are handled by the short overflow scan in at().
-        let mut rows = vec![];
-        let mut k = 1;
+        let mut k = pts.partition_point(|&v| v < 0);
         // Caps below the last row have a virtual rank near i32::MAX.
         // Never expand that rank into a dense table of empty rows.
         let regular = pts.partition_point(|&v| v < super::BOTTOM);
         let end = pts[..regular].last().copied().unwrap_or(-stride);
-        for row in 0..=end / stride {
+        let n = (end / stride + 1).max(0) as usize;
+        let mut rows = Vec::with_capacity(n);
+        for row in 0..n as i32 {
             let mut local = [i32::MAX; 4];
             let base = k;
             while k < pts.len() && pts[k] / stride == row {
@@ -111,7 +112,7 @@ impl Grid {
             return self.regular + self.pts[self.regular..].partition_point(|&v| v < y);
         }
         if y < 0 {
-            return usize::from(y > self.pts[0]);
+            return self.pts.partition_point(|&v| v < y);
         }
         if let Some(&([a, b, c, d], k)) = self.rows.get((y / self.stride) as usize) {
             let mut pos = k
@@ -143,6 +144,17 @@ impl<'a> Index<'a> {
         let mut valid = rs.len() <= 64;
         for (k, b) in rs.iter().take(64).enumerate() {
             let bit = 1u64 << k;
+            if let [start, end] = b.taps[..] {
+                let (i, j) = (ys.at(start), ys.at(end));
+                let same = ys.pts.get(i) == Some(&start);
+                valid &= !same && ys.pts.get(j) != Some(&end);
+                points[i + usize::from(same)].active ^= bit;
+                points[j].active ^= bit;
+                points[i].count.0[0] ^= bit;
+                points[j].count.0[0] ^= bit;
+                points[j].count.0[1] ^= bit;
+                continue;
+            }
             valid &= b.taps.len() <= 15;
             for (i, &v) in b.taps.iter().enumerate() {
                 let j = ys.at(v);
@@ -176,6 +188,22 @@ impl<'a> Index<'a> {
         }
         Self { points, ys, valid }
     }
+    // Select only rails that contribute a weighted intersection. Below
+    // the insertion point we cross at a new tap, above it at an old tap.
+    pub(super) fn crossings(&self, a: usize, b: usize, scan: &Bundle, slot: usize) -> u64 {
+        let before = if slot == 64 { !0 } else { (1u64 << slot) - 1 };
+        let start = self.points[a];
+        let end = self.points[b];
+        let mut inner = start.active | end.active;
+        for &y in &scan.taps[1..scan.taps.len() - 1] {
+            inner |= self.active(self.ys.at(y));
+        }
+        let mut outer = 0;
+        for (x, y) in start.count.0.into_iter().zip(end.count.0) {
+            outer |= x ^ y;
+        }
+        inner & before | outer & !before
+    }
     pub(super) fn active(&self, i: usize) -> u64 {
         self.points[i].active
     }
@@ -203,7 +231,7 @@ impl<'a> Index<'a> {
         }
         self.best(start, end, b, rs)
     }
-    #[inline]
+    #[inline(always)]
     pub(super) fn best(&self, a: usize, b: usize, scan: &Bundle, rs: &[&Bundle]) -> (usize, usize) {
         if !self.valid || scan.taps.len() > 15 {
             return scan.best_slot(rs);
@@ -280,13 +308,17 @@ mod tests {
     }
 
     #[test]
-    fn bottom_caps_are_ordered_without_allocating_phantom_rows() {
+    fn exterior_caps_are_ordered_without_allocating_phantom_rows() {
         use super::super::BOTTOM;
-        let grid = Grid::new(vec![-5, 4, 26, BOTTOM + 9, i32::MAX - 1], 16);
+        let grid = Grid::new(vec![-28, -6, -5, 4, 26, BOTTOM + 9, i32::MAX - 1], 16);
         assert_eq!(grid.rows.len(), 2);
         for y in [
+            -29,
+            -28,
+            -16,
             -6,
             -5,
+            -4,
             0,
             4,
             12,

@@ -82,6 +82,7 @@ pub(in super::super) struct Grid {
     pts: Vec<i32>,
     rows: Vec<([i32; 4], usize)>,
     stride: i32,
+    regular: usize,
 }
 impl Grid {
     pub(super) fn new(pts: Vec<i32>, stride: i32) -> Self {
@@ -90,7 +91,11 @@ impl Grid {
         // busy gap are handled by the short overflow scan in at().
         let mut rows = vec![];
         let mut k = 1;
-        for row in 0..=pts.last().unwrap() / stride {
+        // Caps below the last row have a virtual rank near i32::MAX.
+        // Never expand that rank into a dense table of empty rows.
+        let regular = pts.partition_point(|&v| v < super::BOTTOM);
+        let end = pts[..regular].last().copied().unwrap_or(-stride);
+        for row in 0..=end / stride {
             let mut local = [i32::MAX; 4];
             let base = k;
             while k < pts.len() && pts[k] / stride == row {
@@ -101,10 +106,18 @@ impl Grid {
             }
             rows.push((local, base));
         }
-        Self { pts, rows, stride }
+        Self {
+            pts,
+            rows,
+            stride,
+            regular,
+        }
     }
     #[inline(always)]
     pub(super) fn at(&self, y: i32) -> usize {
+        if y >= super::BOTTOM {
+            return self.regular + self.pts[self.regular..].partition_point(|&v| v < y);
+        }
         if y < 0 {
             return usize::from(y > self.pts[0]);
         }
@@ -121,7 +134,7 @@ impl Grid {
             }
             pos
         } else {
-            self.pts.len()
+            self.regular
         }
     }
 }
@@ -185,6 +198,16 @@ impl<'a> Index<'a> {
         let bound = (self.points[start].active ^ self.points[end].active).count_ones() as usize;
         if bound >= limit && self.valid {
             return (limit, 0);
+        }
+        // Every rail separating even one feeder from the other two
+        // must be crossed at least once, regardless of depth.
+        if self.valid && b.taps.len() > 2 {
+            let mid = self.points[self.ys.at(b.taps[1])].active;
+            let l = self.points[start].active;
+            let r = self.points[end].active;
+            if ((l ^ mid) | (mid ^ r)).count_ones() as usize >= limit {
+                return (limit, 0);
+            }
         }
         self.best(start, end, b, rs)
     }
@@ -261,6 +284,47 @@ mod tests {
             let index = Index::new(&grid, &refs, &mut buf);
             assert!(!index.valid);
             assert_eq!(index.pair(&scan, &refs, usize::MAX), scan.best_slot(&refs));
+        }
+    }
+
+    #[test]
+    fn bottom_caps_are_ordered_without_allocating_phantom_rows() {
+        use super::super::BOTTOM;
+        let grid = Grid::new(vec![-5, 4, 26, BOTTOM + 9, i32::MAX - 1], 16);
+        assert_eq!(grid.rows.len(), 2);
+        for y in [
+            -6,
+            -5,
+            0,
+            4,
+            12,
+            26,
+            31,
+            32,
+            55,
+            BOTTOM,
+            BOTTOM + 9,
+            BOTTOM + 10,
+            i32::MAX,
+        ] {
+            assert_eq!(grid.at(y), grid.pts.partition_point(|&v| v < y));
+        }
+        let a = rail(vec![7, 25, i32::MAX]);
+        let b = rail(vec![1, 23, BOTTOM + 8]);
+        let side = [&a, &b];
+        let mut buf = vec![];
+        let index = Index::new(&grid, &side, &mut buf);
+        assert!(index.valid);
+        for taps in [vec![4, 26, BOTTOM + 9], vec![-5, 4, 26, i32::MAX - 1]] {
+            let line = rail(taps);
+            let expected = line.best_slot(&side);
+            for limit in 0..=expected.0 + 1 {
+                let found = index.pair(&line, &side, limit);
+                assert_eq!(found.0.min(limit), expected.0.min(limit));
+                if found.0 < limit {
+                    assert_eq!(found, expected);
+                }
+            }
         }
     }
 }

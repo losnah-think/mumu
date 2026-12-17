@@ -449,13 +449,15 @@ impl Plan {
             .unwrap_or(0);
         // Correction stacks start below the diamond. Leave room for both
         // the horizontal guard and the central approval stem at that height.
-        if self.rows.iter().any(|r| r.retry.is_some())
+        let review = self.rows.iter().any(|r| r.retry.is_some());
+        if (review || !self.bends.tracks.is_empty())
             && d.nodes.first().is_some_and(|node| {
                 !node.properties.contains_key("ink.nodeGap")
                     && !node.properties.contains_key("ink.rankGap")
             })
         {
-            return (main + guard_space - 20).max(side + guard_space / 2 + 4);
+            return (main + guard_space - if review { 20 } else { 28 })
+                .max(side + guard_space / 2 + 4);
         }
         main + (side + style::gap(d, "ink.nodeGap", 70))
             .max(guard_space)
@@ -753,19 +755,20 @@ impl Destination {
         for pair in &self.options {
             // A track between two rows crosses the approval spine once.
             let extra = usize::from(pair[0].crosses_spine());
-            if extra >= price.0 && !top {
+            let penalty = usize::from((pair[0].turn < 0) != top);
+            let limit = price
+                .0
+                .saturating_add(usize::from(penalty < price.1))
+                .saturating_sub(extra);
+            if limit == 0 {
                 continue;
             }
-            let limit = price.0.saturating_add(1) - extra;
             let left = slot(0, &pair[0], limit);
-            if left.0 + extra > price.0 {
+            if left.0 >= limit {
                 continue;
             }
             let right = slot(1, &pair[1], limit - left.0);
-            let cost = (
-                left.0 + right.0 + extra,
-                usize::from((pair[0].turn < 0) != top),
-            );
+            let cost = (left.0 + right.0 + extra, penalty);
             if cost < price {
                 price = cost;
                 choice = (pair, [left.1, right.1]);
@@ -1035,6 +1038,13 @@ fn spine_wires(d: &Diagram, links: &[Link], boxes: &[Bounds], plan: &Plan) -> Ve
             *x = (*x).max(side * boxes[i].x + boxes[i].rx + 156);
         }
     }
+    // Several re-review loops can otherwise reserve outer gutters on both sides.
+    let shared_gutter = plan
+        .rows
+        .iter()
+        .filter(|r| r.retry.is_some())
+        .nth(1)
+        .is_some();
     for row in &plan.rows {
         if d.nodes[row.main].kind == "decision" {
             let b = boxes[row.main];
@@ -1046,18 +1056,30 @@ fn spine_wires(d: &Diagram, links: &[Link], boxes: &[Bounds], plan: &Plan) -> Ve
             let (i, j, text) = links[retry];
             let a = boxes[i];
             let b = boxes[j];
-            let sign = row.sign;
+            let label = Label::new(&guard(text), 160).styled(&d.nodes[i], "arrow.");
+            let label_width = label.w;
+            // The return label must clear the approval stem and fit vertically.
+            let inner = shared_gutter
+                && b.x.abs() - b.rx >= (label_width / 2 + 28).max(57)
+                && a.x.abs() - a.rx >= (label_width / 2 + 28).max(57)
+                && a.y - a.ry - b.y - b.ry >= label.h + 8;
+            let sign = if inner { -row.sign } else { row.sign };
             let start = a.x + sign * a.rx;
             let end = b.x + sign * b.rx;
-            let label_width = Label::new(&guard(text), 160)
-                .styled(&d.nodes[i], "arrow.")
-                .w;
-            let x = sign * ((start * sign + label_width + 28).max(end * sign + 32));
+            let x = if inner {
+                sign * ((start * sign).max(end * sign) + 18)
+            } else {
+                sign * ((start * sign + label_width + 28).max(end * sign + 32))
+            };
             let limit = &mut extent[usize::from(sign > 0)];
             *limit = (*limit).max(x * sign + PITCH);
             result[retry] = Some(Wire {
                 points: vec![(start, a.y), (x, a.y), (x, b.y), (end, b.y)],
-                label: ((start + x) / 2, a.y),
+                label: if inner {
+                    (x, (a.y - a.ry + b.y + b.ry) / 2)
+                } else {
+                    ((start + x) / 2, a.y)
+                },
                 chain: Some(retry),
                 color: "#975027",
             });

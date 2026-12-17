@@ -63,8 +63,14 @@ pub(super) fn pack_with_margin(
     {
         return;
     }
-    let wire = if margin == 2 { 7 } else { margin.max(8) };
-    let label_pad = if margin == 2 {
+    let wire = if margin == 1 {
+        5
+    } else if margin == 2 {
+        7
+    } else {
+        margin.max(8)
+    };
+    let label_pad = if margin <= 2 {
         11
     } else if margin < 8 {
         8
@@ -74,7 +80,16 @@ pub(super) fn pack_with_margin(
     let (mut x, mut y) = (Axis::default(), Axis::default());
     for (node, b) in d.nodes.iter().zip(boxes.iter()) {
         x.keep(b.x, b.rx + (margin + 2).max(5));
-        y.keep(b.y, b.ry + if margin == 2 { 7 } else { margin.max(4) + 4 });
+        y.keep(
+            b.y,
+            b.ry + if margin == 1 {
+                5
+            } else if margin == 2 {
+                7
+            } else {
+                margin.max(4) + 4
+            },
+        );
         match node.kind.as_str() {
             "start" => y.keep(b.y - b.ry - 32, 28),
             "end" => y.keep(b.y + b.ry + 32, 28),
@@ -83,11 +98,16 @@ pub(super) fn pack_with_margin(
     }
     for (&(i, _, text), w) in links.iter().zip(wires.iter().flatten()) {
         for &(px, py) in &w.points {
-            x.keep(px, if margin == 2 { 5 } else { wire });
+            x.keep(px, if margin <= 2 { 5 } else { wire });
             y.keep(py, wire);
         }
         for s in w.points.windows(2) {
             let [(a, b), (c, e)] = [s[0], s[1]];
+            // A bridge over the central stem needs two more pixels
+            // above the horizontal stroke to clear the approval guard.
+            if margin == 1 && b == e && a.min(c) < 0 && a.max(c) > 0 {
+                y.keep(b - 1, 6);
+            }
             if a != c && b != e {
                 x.keep((a + c) / 2, (a - c).abs() / 2 + 1);
                 y.keep((b + e) / 2, (b - e).abs() / 2 + 1);
@@ -102,7 +122,14 @@ pub(super) fn pack_with_margin(
             }
             .styled(node, "arrow.");
             x.keep(w.label.0, label.w / 2 + label_pad);
-            y.keep(w.label.1, label.h / 2 + 5);
+            // A guard on the inner leg of a retry already sits between
+            // two protected boxes. Do not reserve the same padding twice.
+            let inside = margin == 1
+                && w.points.len() == 4
+                && w.points[1].0 == w.label.0
+                && w.points[2].0 == w.label.0
+                && w.points[1].1 > w.points[2].1;
+            y.keep(w.label.1, label.h / 2 + if inside { 0 } else { 5 });
         }
     }
     x.pack();

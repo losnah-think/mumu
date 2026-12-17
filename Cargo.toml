@@ -16,6 +16,10 @@ crate-type = ["cdylib", "rlib"]
 name = "mumu"
 path = "src/main.rs"
 
+[features]
+# Cap the same final approval router at nine sweeps in latency-sensitive builds.
+fast-approvals = []
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

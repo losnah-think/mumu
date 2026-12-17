@@ -187,7 +187,12 @@ pub(super) fn finish(
 ) -> String {
     let mut defs = String::new();
     links::defs(&mut defs, &body);
-    if body.contains("url(#flow-shadow)") {
+    let markers = body
+        .split("url(#flow-")
+        .skip(1)
+        .filter_map(|tail| tail.split_once(')').map(|(id, _)| id))
+        .collect::<std::collections::BTreeSet<_>>();
+    if markers.contains("shadow") {
         defs.push_str(r##"<filter id="flow-shadow" x="-20%" y="-20%" width="150%" height="150%"><feDropShadow dx="3" dy="3" stdDeviation="1.5" flood-color="#111827" flood-opacity="0.35"/></filter>"##);
     }
     for (id, path, fill) in [
@@ -199,7 +204,7 @@ pub(super) fn finish(
         ("one", "M3 -7 V7", "none"),
         ("many", "M10 -7 L0 0 10 7", "none"),
     ] {
-        if body.contains(&format!("url(#flow-{id})")) {
+        if markers.contains(id) {
             let tip = if id == "tip" {
                 8
             } else if id == "open" {
@@ -280,14 +285,7 @@ pub(super) fn finish(
         ],
         _ => &[],
     };
-    for (old, new) in changes {
-        for attr in ["stroke", "fill"] {
-            let token = format!(r#" {attr}="{old}""#);
-            if svg.contains(&token) {
-                svg = svg.replace(&token, &format!(r#" {attr}="{new}""#));
-            }
-        }
-    }
+    apply_colors(&mut svg, changes);
     if d.theme == "handdrawn" {
         svg = svg.replace(
             "stroke-width=\"1.7\"",
@@ -298,6 +296,33 @@ pub(super) fn finish(
         svg = svg.replace("stroke-width=\"1.", "stroke-width=\"2.");
     }
     svg
+}
+
+// Scan the SVG once. Theme colors have equal lengths, so replacing a
+// value in place leaves the rest of the drawing where it is.
+fn apply_colors(svg: &mut String, changes: &[(&str, &str)]) {
+    if changes.is_empty() {
+        return;
+    }
+    let mut cursor = 0;
+    while let Some(offset) = svg[cursor..].find('#') {
+        let start = cursor + offset;
+        cursor = start + 1;
+        if !svg[..start].ends_with(" fill=\"") && !svg[..start].ends_with(" stroke=\"") {
+            continue;
+        }
+        let Some((value, _)) = svg[start..].split_once('"') else {
+            break;
+        };
+        cursor = start + value.len();
+        // A later rule can recolor the result of an earlier one.
+        for &(old, new) in changes {
+            if &svg[start..cursor] == old {
+                svg.replace_range(start..cursor, new);
+                cursor = start + new.len();
+            }
+        }
+    }
 }
 
 // Only touch generated shape attributes. Escaped titles and label contents
@@ -384,4 +409,21 @@ pub(super) fn outline(mut svg: String, node: &Node) -> String {
         svg.replace_range(start..end, &weight.to_string())
     }
     svg
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_colors_cascade_only_on_generated_attributes() {
+        let mut svg = String::from(
+            r##"<text fill="#111111" stroke="#222222" data-fill="#111111">한글 #111111</text><path fill='#111111' stroke="#111111ff"/>"##,
+        );
+        apply_colors(&mut svg, &[("#111111", "#222222"), ("#222222", "#333333")]);
+        assert_eq!(
+            svg,
+            r##"<text fill="#333333" stroke="#333333" data-fill="#111111">한글 #111111</text><path fill='#111111' stroke="#111111ff"/>"##
+        );
+    }
 }

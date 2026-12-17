@@ -121,41 +121,6 @@ impl Destination {
         }
     }
 
-    // Let a return slip just before or after another turn in a shared gap.
-    fn polish(&self, rails: &mut Vec<Bundle>, stride: i32) {
-        let mut sides: [Vec<&Bundle>; 2] = Default::default();
-        let mut limit = 0;
-        for (i, b) in rails.iter().enumerate() {
-            if b.target != self.target {
-                sides[usize::from(b.sign > 0)].push(b);
-                continue;
-            }
-            limit += b.spine_cost();
-            for (j, a) in rails.iter().enumerate() {
-                if a.sign == b.sign && (a.target != b.target || j < i) {
-                    limit += if j < i { b.cuts(a) } else { a.cuts(b) };
-                }
-            }
-        }
-        if limit == 0 {
-            return;
-        }
-        let insert = self.switches::<false>(
-            &sides,
-            stride,
-            (0, &[], 1),
-            limit,
-            None,
-            &mut Sweep::default(),
-        );
-        if insert.is_empty() {
-            return;
-        }
-        let left = sides[0].len();
-        rails.retain(|b| b.target != self.target);
-        Self::insert(rails, left, insert);
-    }
-
     fn switches<const WEIGHTED: bool>(
         &self,
         sides: &[Vec<&Bundle>; 2],
@@ -170,9 +135,9 @@ impl Destination {
         let samples = span.min(if lookup.is_none() {
             24
         } else if pass % 4 == 3 {
-            56
+            29
         } else {
-            23
+            16
         });
         // A return may approach its destination from above. Try a cap over
         // the start and gaps before the destination, then move monotonically
@@ -200,6 +165,25 @@ impl Destination {
             };
             ys.push(self.target + (row + 1) * stride - 1 - self.target / stride);
         }
+        // Incoming returns can join the vertical approval above the gate.
+        // Sample both sides of that junction, but never turn across this
+        // return's own incoming stem. The final sweep tries both orders.
+        let step = 1 + count;
+        let taken = ys.len();
+        for a in root + 1..taken {
+            let t = ys[a] / stride * stride + step;
+            if t <= self.target + stride / 2 {
+                continue;
+            }
+            if lookup.is_none() || pass % 4 == 3 {
+                ys.push(t);
+            } else if pass % 4 == 1 {
+                ys[a] = t;
+            }
+        }
+        if ys.len() != taken {
+            ys.sort_unstable();
+        }
         // Also try the opposite ordering where several routes change
         // sides in one gap. Reserve disjoint ranks for the two orders.
         if lookup.is_none() {
@@ -216,11 +200,11 @@ impl Destination {
                 return vec![];
             }
             for &v in &busy {
-                ys.extend(
-                    [v - 1, v + 1]
-                        .into_iter()
-                        .filter(|y| y % stride >= 3 && *y < self.last),
-                );
+                ys.extend([v - 1, v + 1].into_iter().filter(|y| {
+                    y % stride >= 1
+                        && (y % stride < stride / 2 || y % stride > stride / 2 + 2)
+                        && *y < self.last
+                }));
             }
             ys.sort_unstable();
             ys.dedup();
@@ -305,6 +289,11 @@ impl Destination {
             }
             value
         };
+        let flow: Vec<_> = if WEIGHTED {
+            ys.iter().map(|&y| stem(rails, y, stride)).collect()
+        } else {
+            vec![]
+        };
         let initial_limit = limit;
         let mut limit = limit;
         let bound_tail = &mut scratch.bound;
@@ -344,7 +333,13 @@ impl Destination {
                 states[i][1 - side] = (
                     cuts * scale
                         + weight(&scan, rs, slot)
-                        + usize::from(i > 0) * (scale + if WEIGHTED { self.pins.len() } else { 0 }),
+                        + usize::from(i > 0)
+                            * (scale
+                                + if WEIGHTED {
+                                    self.pins.len() * flow[i]
+                                } else {
+                                    0
+                                }),
                     root,
                     slot,
                 );
@@ -376,7 +371,12 @@ impl Destination {
                 for (side, rs) in sides.iter().enumerate() {
                     let prev = states[i][side].0
                         + usize::from(j < end)
-                            * (scale + if WEIGHTED { self.pins.len() - k } else { 0 });
+                            * (scale
+                                + if WEIGHTED {
+                                    (self.pins.len() - k) * flow[j]
+                                } else {
+                                    0
+                                });
                     let bound = (active[i][side] ^ active[j][side]).count_ones() as usize * scale;
                     if prev + bound >= states[j][1 - side].0
                         || forced == (2 >> side)
@@ -493,17 +493,15 @@ pub(super) fn refine(
     if price == 0 {
         return;
     }
-    // With just one crossing only a planar layout can improve the seed.
-    let passes = passes.min(if price == 1 {
-        8
-    } else if price < 6 {
-        46
-    } else if price < 16 {
-        92
+    // The two builds use identical routing and geometry, differing only
+    // in the maximum number of full sweeps before branch refinement.
+    const SWEEPS: usize = if cfg!(feature = "fast-approvals") {
+        9
     } else {
-        112
-    });
-    let stride = links.len().max(plan.rows.len()) as i32 + 4;
+        36
+    };
+    let passes = passes.min(if price == 1 { 8 } else { SWEEPS });
+    let stride = rank_stride(&plan.rows, links);
     let mut rank = vec![0; d.nodes.len()];
     for (i, row) in plan.rows.iter().enumerate() {
         rank[row.main] = stride * i as i32;
@@ -521,25 +519,18 @@ pub(super) fn refine(
         return;
     }
     let mut order = destinations(&plan.rows, links, &rank);
-    // Bound whole-tree restarts before the branch-level search.
-    let passes = passes.min(if order.len() < 8 {
-        80
-    } else if n > 60 {
-        88
-    } else {
-        112
-    });
     let spare = stride - (plan.rows.len() as i32);
     for dest in &mut order {
         dest.pins.sort_by_key(|p| p.0);
         dest.last = dest.pins.last().unwrap().0;
-        let y = 4 + dest.target / stride;
+        let y = stride / 2 + 4 + dest.target / stride;
         let mut pts = vec![-1 - dest.target, dest.target];
         pts.extend(dest.pins.iter().map(|pin| pin.0));
         for row in 0..(dest.last / stride) {
             pts.push((row + 1) * stride - 1 - dest.target / stride);
             if y < spare && row >= dest.target / stride {
                 pts.push(row * stride + y);
+                pts.push(row * stride + 1 + dest.target / stride);
             }
         }
         pts.push(i32::MAX - dest.target / stride);
@@ -554,28 +545,26 @@ pub(super) fn refine(
     add_turns(&mut order, &plan.rows, links, &rank, true);
     let budget = size(d, links, boxes, wires);
     let initial = price;
-    // Save only a bounded set of tied or improving routes. Compare their
-    // merged paths before paying for placement, guards and axis packing.
-    let mut pool: Vec<(usize, Vec<Bundle>)> = vec![];
     let mut scratch = Sweep::default();
     let mut buffers = Default::default();
-    let mut current = vec![];
+    let mut best_pairs = usize::MAX;
+    // Restart a rotating subset of trees in a deterministic order. In
+    // particular, do not reproduce the same ordering on every long span.
     let mut seed = 17u32;
+    let mut current = best.clone();
     for pass in 0..passes {
-        if pass.is_multiple_of(4) {
+        if pass % 4 == 0 {
             current.clone_from(&best);
         }
         for i in 0..order.len() {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            order.swap(i, seed as usize % (1 + i));
+            order.swap(i, seed as usize % (i + 1));
         }
-        if pass > 0 && pass.is_multiple_of(2) {
-            let take = order.len() * ((pass / 2) % 4 + 1) / 10;
+        if pass > 0 && pass % 2 == 0 {
+            let take = order.len() * (pass / 2 % 4 + 1) / 10;
             current.retain(|b| !order[..take].iter().any(|d| d.target == b.target));
         }
-        // Mirror a rotating subset before reinsertion to escape local minima.
-        // Every destination is reinserted with its port constraints below.
-        if pass.is_multiple_of(8) {
+        if pass % 8 == 0 {
             for b in &mut current {
                 if (b.target / stride + pass as i32 / 4) % 5 == 0 {
                     b.sign *= -1;
@@ -589,90 +578,41 @@ pub(super) fn refine(
         if pass % 4 == 1 {
             graft(&order, &mut current, stride);
         }
-
-        let total = cost(&current);
-        if total <= price && total > 2 {
-            let take = if initial < 16 { 2 } else { 4 };
-            if pool.len() == take {
-                pool.remove(0);
-            }
-            pool.push((total, current.clone()));
-        }
-        if total < price {
-            price = total;
-            best.clone_from(&current);
-            if price == 0 {
-                break;
+        let new = cost(&current);
+        // Keep near ties only. A visible bridge costs eight path pairs:
+        // avoid moving a crossing onto a heavily used common stem.
+        const SITE_WEIGHT: usize = 8;
+        if new <= price + price / SITE_WEIGHT + 1 && new <= initial {
+            let pairs = pair_count(&current, stride);
+            if new * SITE_WEIGHT + pairs < (price * SITE_WEIGHT).saturating_add(best_pairs) {
+                best.clone_from(&current);
+                price = new;
+                best_pairs = pairs;
             }
         }
-    }
-    // Independent local optima respond differently to moving a merge.
-    pool.insert(0, (price, best.clone()));
-    let mut winner = (initial, usize::MAX);
-    // Avoid paying for polishing the same topology twice.
-    for i in (1..pool.len()).rev() {
-        let candidate = &pool[i].1;
-        if pool[..i].iter().any(|(_, other)| {
-            other.len() == candidate.len()
-                && other.iter().zip(candidate).all(|(a, b)| {
-                    a.target == b.target && a.sign == b.sign && a.taps == b.taps && a.turn == b.turn
-                })
-        }) {
-            pool.remove(i);
+        if price == 0 {
+            break;
         }
     }
-    for (mut value, mut candidate) in pool {
-        if value > winner.0 + 3 {
-            continue;
-        }
-        for round in 0..2 {
-            if value == 0 {
-                break;
-            }
-            if round == 0 {
-                order.sort_by_key(|d| -d.target);
-            } else {
-                order.reverse();
-            }
-            graft(&order, &mut candidate, stride);
-            for dest in &order {
-                dest.polish(&mut candidate, stride);
-            }
-            value = cost(&candidate);
-        }
-        if value <= winner.0 + 1 {
-            for dest in &order {
-                reduce_pairs(dest, &mut candidate, stride, false);
-            }
-            if order.len() >= 8 {
-                rebranch(&order, &mut candidate, stride);
-            }
-            value = cost(&candidate);
-            if value <= winner.0 {
-                let pairs = pair_count(&candidate);
-                if (value, pairs) < winner {
-                    winner = (value, pairs);
-                    best = candidate;
-                }
-            }
-        }
-    }
-    for d in order.iter().rev() {
-        reduce_pairs(d, &mut best, stride, true);
-    }
-    order.sort_by_key(|d| d.target);
+    order.reverse();
     for d in &order {
-        reduce_pairs(d, &mut best, stride, true);
+        reduce_pairs(d, &mut best, stride, None);
     }
-    for _ in 0..2 {
-        order.reverse();
-        rebranch(&order, &mut best, stride);
+    rebranch(&order, &mut best, stride);
+    order.reverse();
+    rebranch(&order, &mut best, stride);
+    // A congested branch may spend one saved site only if this removes
+    // more than five individual crossings. Charge each move immediately.
+    let mut saved = initial.saturating_sub(cost(&best));
+    for d in &order {
+        reduce_pairs(d, &mut best, stride, Some(&mut saved));
     }
     price = cost(&best);
     if price <= initial {
         number_lanes(&mut best, true);
         pack_rails(&mut best);
         (plan.lanes, plan.bends) = tracks(&best, &mut plan.rows, links);
+        plan.refined = true;
         let mut candidate = boxes.to_vec();
         plan.place(d, links, &mut candidate, spacing);
         let mut paths = spine_wires(d, links, &candidate, plan);
@@ -779,7 +719,7 @@ fn graft(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
                 .unwrap();
             let from = &local[source];
             let sign = -from.sign;
-            if fixed != 0 || y % stride == 1 {
+            if fixed != 0 || y % stride == stride / 2 + 1 {
                 continue;
             }
             let mut rest = detach(&local, source, y, member.1);
@@ -845,7 +785,7 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
             continue;
         }
         let target = entry.target;
-        let (mut old, mut second) = pressure(rails, target);
+        let (mut old, mut second) = pressure(stride, rails, target);
         if old == 0 {
             continue;
         }
@@ -872,10 +812,10 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
         }
         for row in 0..entry.last / stride {
             let mut u = (row + 1) * stride - 1 - target / stride;
-            while u % stride > 4 && used(u) {
+            while u % stride > stride / 2 + 4 && used(u) {
                 u -= 1;
             }
-            if u % stride > 3 && !used(u) {
+            if u % stride > stride / 2 + 3 && !used(u) {
                 gaps.push(u);
                 pts.push(u);
             }
@@ -952,7 +892,9 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
                     } else {
                         direct.turn
                     };
-                    if (fixed == 0 || fixed == direct.sign) && (y % stride != 1 || root < y) {
+                    if (fixed == 0 || fixed == direct.sign)
+                        && (y % stride != stride / 2 + 1 || root < y)
+                    {
                         direct.taps.push(y);
                         direct.taps.sort_unstable();
                         direct.members.push(member);
@@ -960,14 +902,22 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
                         if base + extra <= old {
                             let mut built = cached.clone();
                             built.push((direct, k));
-                            consider(rails, &sides, built, &mut picked, &mut old, &mut second);
+                            consider(
+                                stride,
+                                rails,
+                                &sides,
+                                built,
+                                &mut picked,
+                                &mut old,
+                                &mut second,
+                            );
                         }
                     }
                     if fixed != 0 && fixed != sign {
                         continue;
                     }
                     for &u in &gaps {
-                        if y % stride == 1 && u > y {
+                        if y % stride == stride / 2 + 1 && u > y {
                             break;
                         }
                         let subtotal = base + usize::from(u > 0);
@@ -995,7 +945,15 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
                         let mut built = cached.clone();
                         built.push((parent.clone(), k));
                         built.push((child.clone(), slot));
-                        consider(rails, &sides, built, &mut picked, &mut old, &mut second);
+                        consider(
+                            stride,
+                            rails,
+                            &sides,
+                            built,
+                            &mut picked,
+                            &mut old,
+                            &mut second,
+                        );
                     }
                 }
                 if free {
@@ -1012,6 +970,7 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
 }
 
 fn consider(
+    stride: i32,
     rails: &[Bundle],
     sides: &[Vec<&Bundle>; 2],
     mut built: Vec<(Bundle, usize)>,
@@ -1022,7 +981,7 @@ fn consider(
     if !planar(&mut built) {
         return;
     }
-    let score = score_tree(rails, sides, &built, (*old, *second));
+    let score = score_tree(stride, rails, sides, &built, (*old, *second));
     if score < (*old, *second) {
         *picked = built;
         (*old, *second) = score;
@@ -1030,6 +989,7 @@ fn consider(
 }
 
 fn score_tree(
+    stride: i32,
     rails: &[Bundle],
     sides: &[Vec<&Bundle>; 2],
     built: &[(Bundle, usize)],
@@ -1040,7 +1000,7 @@ fn score_tree(
     for (b, slot) in built {
         if b.spine_cost() > 0 {
             score.0 += 1;
-            score.1 += traffic(&tree, b, b.turn);
+            score.1 += traffic(&tree, b, b.turn) * stem(rails, b.turn, stride);
         }
         for (k, &a) in sides[usize::from(b.sign > 0)].iter().enumerate() {
             if a.start() >= b.end() || b.start() >= a.end() {
@@ -1079,7 +1039,9 @@ fn traffic(rails: &[Bundle], b: &Bundle, y: i32) -> usize {
         {
             continue;
         }
-        n += if let Some(branch) = rails.iter().find(|a| {
+        n += if b.taps.len() == b.members.len() + 1 {
+            1
+        } else if let Some(branch) = rails.iter().find(|a| {
             a.target == b.target && a.sign != b.sign && a.turn == t && !a.taps.contains(&a.target)
         }) {
             traffic(rails, branch, t)
@@ -1100,11 +1062,23 @@ fn trace(a: &[Bundle], outer: &Bundle, b: &[Bundle], inner: &Bundle) -> usize {
         .map(|&y| traffic(a, outer, y) * traffic(b, inner, y))
         .sum()
 }
-fn pair_count(rails: &[Bundle]) -> usize {
+// Crossing a shared incoming stem also crosses every return already joined there.
+fn stem(rails: &[Bundle], y: i32, stride: i32) -> usize {
+    if y <= 0 || y >= BOTTOM || y % stride >= stride / 2 {
+        return 1;
+    }
+    let dest = y / stride * stride;
+    1 + rails
+        .iter()
+        .filter(|a| a.target == dest)
+        .map(|a| a.members.len())
+        .sum::<usize>()
+}
+fn pair_count(rails: &[Bundle], stride: i32) -> usize {
     let mut count = 0;
     for (i, b) in rails.iter().enumerate() {
         if b.spine_cost() != 0 {
-            count += traffic(rails, b, b.turn);
+            count += traffic(rails, b, b.turn) * stem(rails, b.turn, stride);
         }
         for a in &rails[..i] {
             if a.sign == b.sign && a.target != b.target {
@@ -1116,7 +1090,7 @@ fn pair_count(rails: &[Bundle]) -> usize {
 }
 
 // Compare sites first, followed by the number of individual paths involved.
-fn pressure(rails: &[Bundle], target: i32) -> (usize, usize) {
+fn pressure(stride: i32, rails: &[Bundle], target: i32) -> (usize, usize) {
     let mut cost = (0, 0);
     for (i, b) in rails.iter().enumerate() {
         if b.target != target {
@@ -1124,7 +1098,7 @@ fn pressure(rails: &[Bundle], target: i32) -> (usize, usize) {
         }
         if b.spine_cost() > 0 {
             cost.0 += 1;
-            cost.1 += traffic(rails, b, b.turn);
+            cost.1 += traffic(rails, b, b.turn) * stem(rails, b.turn, stride);
         }
         for (j, a) in rails.iter().enumerate() {
             if a.target == target || a.sign != b.sign {
@@ -1139,9 +1113,21 @@ fn pressure(rails: &[Bundle], target: i32) -> (usize, usize) {
 }
 // With neighbours fixed, compare exact merges against the best multi-turn
 // path, avoiding turns claimed during the preceding polishing sweep.
-fn reduce_pairs(d: &Destination, rails: &mut Vec<Bundle>, stride: i32, weighted: bool) {
-    let mut best = pressure(rails, d.target);
-    let limit = best.0 + 1;
+fn reduce_pairs(
+    d: &Destination,
+    rails: &mut Vec<Bundle>,
+    stride: i32,
+    savings: Option<&mut usize>,
+) {
+    const PAIR_PENALTY: usize = 5;
+    let weighted = savings.is_none();
+    let allow = savings.as_deref().is_some_and(|&n| n > 0);
+    let mut best = pressure(stride, rails, d.target);
+    let old = best.0;
+    if !weighted && best.1 <= old + PAIR_PENALTY {
+        return;
+    }
+    let limit = best.0 + 1 + usize::from(allow);
     if best.0 == 0 {
         return;
     }
@@ -1149,15 +1135,23 @@ fn reduce_pairs(d: &Destination, rails: &mut Vec<Bundle>, stride: i32, weighted:
     for a in rails.iter().filter(|b| b.target != d.target) {
         sides[usize::from(a.sign > 0)].push(a);
     }
-    let scale = best.1 + 1;
-    let weigh = weighted && best.1 > best.0 && scale <= 4096 && limit <= 4096;
+    let scale = if weighted { best.1 + 1 } else { PAIR_PENALTY };
+    let weigh = best.1 > best.0 && scale <= 4096 && limit <= 4096;
     let mut chosen = vec![];
     let mut check = |insert: Vec<(Bundle, usize)>| {
         if insert.is_empty() {
             return;
         }
-        let score = score_tree(rails, &sides, &insert, best);
-        if score < best {
+        let score = score_tree(
+            stride,
+            rails,
+            &sides,
+            &insert,
+            if weighted { best } else { (limit, 0) },
+        );
+        if score.0 < limit
+            && (score.0 * scale + score.1, score.0) < (best.0 * scale + best.1, best.0)
+        {
             chosen = insert;
             best = score;
         }
@@ -1210,6 +1204,9 @@ fn reduce_pairs(d: &Destination, rails: &mut Vec<Bundle>, stride: i32, weighted:
         }
     }
     if !chosen.is_empty() {
+        if let Some(n) = savings {
+            *n = (*n + old) - best.0;
+        }
         let left = sides[0].len();
         rails.retain(|b| b.target != d.target);
         Destination::insert(rails, left, chosen);
@@ -1247,8 +1244,24 @@ mod tests {
         assert_eq!(traffic(&rails, &rails[0], 40), 1);
         // Two cuts on the trunk, plus the feeder crossing the spine.
         assert_eq!(cost(&rails), 3);
-        assert_eq!(pair_count(&rails), 3 + 1 + 2);
-        assert_eq!(pressure(&rails, 20), (2, 4));
+        assert_eq!(pair_count(&rails, 10), 3 + 1 + 2);
+        assert_eq!(pressure(10, &rails, 20), (2, 4));
+    }
+
+    #[test]
+    fn turns_cross_every_feeder_only_below_the_incoming_junction() {
+        let r = Bundle {
+            target: 100,
+            taps: vec![100, 351, 452],
+            members: vec![(3, 0, Exit::Right), (4, 1, Exit::Right)],
+            ..Default::default()
+        };
+        let rails = [r];
+        assert_eq!(stem(&rails, 97, 100), 1);
+        assert_eq!(stem(&rails, 103, 100), 3);
+        assert_eq!(stem(&rails, 195, 100), 1);
+        assert_eq!(stem(&rails, -1, 100), 1);
+        assert_eq!(stem(&rails, BOTTOM, 100), 1);
     }
 
     #[test]
@@ -1259,29 +1272,29 @@ mod tests {
             Bundle {
                 target: 10,
                 sign: 1,
-                taps: vec![10, 42],
+                taps: vec![10, 47],
                 members: vec![(4, 0, Exit::Right)],
                 ..Default::default()
             },
             Bundle {
                 target: 0,
                 sign: 1,
-                taps: vec![0, 32, 52],
+                taps: vec![0, 37, 57],
                 members: vec![free, fixed],
                 ..Default::default()
             },
         ];
         let d = Destination {
             target: 0,
-            last: 52,
-            pins: vec![(32, 0, free), (52, 1, fixed)],
+            last: 57,
+            pins: vec![(37, 0, free), (57, 1, fixed)],
             options: vec![],
             early: None,
             query: Grid::default(),
         };
         assert_eq!(cost(&rails), 1);
         rebranch(&[d], &mut rails, 10);
-        assert_eq!((cost(&rails), pair_count(&rails)), (0, 0));
+        assert_eq!((cost(&rails), pair_count(&rails, 10)), (0, 0));
         for (member, side) in [(free, -1), (fixed, 1)] {
             let b = rails.iter().find(|b| b.members.contains(&member)).unwrap();
             assert_eq!((b.target, b.sign), (0, side));

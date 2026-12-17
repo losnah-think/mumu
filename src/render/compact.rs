@@ -79,7 +79,10 @@ pub(super) fn pack_with_margin(
     };
     let (mut x, mut y) = (Axis::default(), Axis::default());
     for (node, b) in d.nodes.iter().zip(boxes.iter()) {
-        x.keep(b.x, b.rx + (margin + 2).max(5));
+        x.keep(
+            b.x,
+            b.rx + if margin == 1 { 6 } else { (margin + 2).max(5) },
+        );
         y.keep(
             b.y,
             b.ry + if margin == 1 {
@@ -98,7 +101,16 @@ pub(super) fn pack_with_margin(
     }
     for (&(i, _, text), w) in links.iter().zip(wires.iter().flatten()) {
         for &(px, py) in &w.points {
-            x.keep(px, if margin <= 2 { 5 } else { wire });
+            x.keep(
+                px,
+                if margin == 1 {
+                    4
+                } else if margin == 2 {
+                    5
+                } else {
+                    wire
+                },
+            );
             y.keep(py, wire);
         }
         for s in w.points.windows(2) {

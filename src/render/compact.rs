@@ -46,8 +46,8 @@ pub(super) fn pack(
     pack_with_margin(d, links, boxes, wires, 10);
 }
 
-// An eight-pixel half gap keeps adjacent 14px bridge arcs separate.
-// A six-pixel half gap uses 10px arcs. Keep the full vertical clearance.
+// Dense returns reserve ten pixels between vertical rails for an
+// eight-pixel bridge and protect the odd-width guard label at its far edge.
 pub(super) fn pack_with_margin(
     d: &Diagram,
     links: &[(usize, usize, &str)],
@@ -63,9 +63,9 @@ pub(super) fn pack_with_margin(
     {
         return;
     }
-    let wire = margin.max(8);
+    let wire = if margin == 2 { 7 } else { margin.max(8) };
     let label_pad = if margin == 2 {
-        10
+        11
     } else if margin < 8 {
         8
     } else {
@@ -73,8 +73,8 @@ pub(super) fn pack_with_margin(
     };
     let (mut x, mut y) = (Axis::default(), Axis::default());
     for (node, b) in d.nodes.iter().zip(boxes.iter()) {
-        x.keep(b.x, b.rx + margin + 2);
-        y.keep(b.y, b.ry + margin.max(4) + 4);
+        x.keep(b.x, b.rx + (margin + 2).max(5));
+        y.keep(b.y, b.ry + if margin == 2 { 7 } else { margin.max(4) + 4 });
         match node.kind.as_str() {
             "start" => y.keep(b.y - b.ry - 32, 28),
             "end" => y.keep(b.y + b.ry + 32, 28),
@@ -83,7 +83,7 @@ pub(super) fn pack_with_margin(
     }
     for (&(i, _, text), w) in links.iter().zip(wires.iter().flatten()) {
         for &(px, py) in &w.points {
-            x.keep(px, if margin == 2 { 6 } else { wire });
+            x.keep(px, if margin == 2 { 5 } else { wire });
             y.keep(py, wire);
         }
         for s in w.points.windows(2) {

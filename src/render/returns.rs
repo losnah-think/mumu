@@ -159,7 +159,7 @@ pub(super) fn layout(
         if let Some((mut wires, retry)) = lanes::plan(d, links, &mut candidate, limit) {
             boxes.copy_from_slice(&candidate);
             compact::pack(d, links, boxes, &mut wires);
-            if let Some(mut other) = retry {
+            if let Some((mut candidate, mut other)) = retry {
                 let budget = weave::size(d, links, boxes, &wires);
                 for margin in [10, 8, 4] {
                     compact::pack_with_margin(d, links, &mut candidate, &mut other, margin);
@@ -266,9 +266,13 @@ impl Plan {
             if plan.rows.len() > 3 && links.iter().all(|(i, j, _)| i != j) {
                 let mut wires = spine_wires(d, links, boxes, &plan);
                 let mut packed = boxes.to_vec();
-                compact::pack(d, links, &mut packed, &mut wires);
-                if distance(&packed) < distance(boxes) {
-                    boxes.copy_from_slice(&packed);
+                // A small drag may start from either the standard or the
+                // dense drawing. Keep its row when reattaching the wires.
+                for margin in [10, 2] {
+                    compact::pack_with_margin(d, links, &mut packed, &mut wires, margin);
+                    if distance(&packed) < distance(boxes) {
+                        boxes.copy_from_slice(&packed);
+                    }
                 }
             }
             let Some(old) = Self::new(d, links, false) else {
@@ -443,6 +447,16 @@ impl Plan {
             .map(|&(i, _, s)| Label::new(&guard(s), 160).styled(&d.nodes[i], "arrow.").w + 46)
             .max()
             .unwrap_or(0);
+        // Correction stacks start below the diamond. Leave room for both
+        // the horizontal guard and the central approval stem at that height.
+        if self.rows.iter().any(|r| r.retry.is_some())
+            && d.nodes.first().is_some_and(|node| {
+                !node.properties.contains_key("ink.nodeGap")
+                    && !node.properties.contains_key("ink.rankGap")
+            })
+        {
+            return (main + guard_space - 20).max(side + guard_space / 2 + 4);
+        }
         main + (side + style::gap(d, "ink.nodeGap", 70))
             .max(guard_space)
             .max(174)
@@ -1254,24 +1268,30 @@ pub(super) fn crossings(
     }
     let count = bridges.len();
     let Some(canvas) = canvas else { return count };
-    // Use 10px arcs if a compact layout contains tracks closer than 16px.
+    // Size the bridge and its halo to the closest pair of tracks.
     let narrow = bridges
         .iter()
         .map(|b| b.0)
         .chain(joins.keys().map(|&(x, _)| x))
         .collect::<BTreeSet<_>>();
-    let narrow = narrow
+    let gap = narrow
         .iter()
         .zip(narrow.iter().skip(1))
-        .any(|(&x, &y)| y - x < 16);
+        .map(|(&x, &y)| y - x)
+        .min()
+        .unwrap_or(16);
     for ((x, y), color) in joins {
         write!(canvas.body,r#"<circle data-flow-join="{x} {y}" cx="{x}" cy="{y}" r="4" fill="{color}" pointer-events="none"/>"#).unwrap();
     }
     let mut seen = BTreeSet::new();
     for (x, y, i, color) in bridges {
         if seen.insert((x, y)) {
-            let radius = if narrow { 5 } else { 7 };
-            write!(canvas.body,r##"<g data-flow-bridge="{x} {y}" data-over="{i}" transform="translate({x} {y})" pointer-events="none"><path d="M-{radius} 0H{radius}" stroke="#fff" stroke-width="4"/><path d="M-{radius} 0Q0 -{} {radius} 0" fill="none" stroke="#fff" stroke-width="6"/><path d="M-{radius} 0Q0 -{} {radius} 0" fill="none" stroke="{color}" stroke-width="2.2"/></g>"##,2*radius,2*radius).unwrap();
+            let (radius, halo) = match gap {
+                ..12 => (4, 4),
+                12..16 => (5, 6),
+                _ => (7, 6),
+            };
+            write!(canvas.body,r##"<g data-flow-bridge="{x} {y}" data-over="{i}" transform="translate({x} {y})" pointer-events="none"><path d="M-{radius} 0H{radius}" stroke="#fff" stroke-width="4"/><path d="M-{radius} 0Q0 -{} {radius} 0" fill="none" stroke="#fff" stroke-width="{}"/><path d="M-{radius} 0Q0 -{} {radius} 0" fill="none" stroke="{color}" stroke-width="2.2"/></g>"##,2*radius,halo,2*radius).unwrap();
         }
     }
     count

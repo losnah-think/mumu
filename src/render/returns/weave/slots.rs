@@ -27,7 +27,7 @@ impl Counts {
         self
     }
     #[inline(always)]
-    fn min_slot(self, outside: Self, rs: &[&Bundle], scan: &Bundle) -> (usize, usize) {
+    fn min_slot(self, outside: Self) -> (usize, usize) {
         // Crossing this slot adds self, removes outside.
         let mut earlier = 0u64;
         let mut later = 0u64;
@@ -53,8 +53,15 @@ impl Counts {
                 if i < lo {
                     break;
                 }
-                let b = rs[i];
-                total += b.cuts(scan) as i32 - scan.cuts(b) as i32;
+                // Read both directed costs from the bit planes. The tap lists
+                // have already been scanned when building this index.
+                let get = |a: [u64; 4]| {
+                    (((a[0] >> i) & 1)
+                        | (((a[1] >> i) & 1) << 1)
+                        | (((a[2] >> i) & 1) << 2)
+                        | (((a[3] >> i) & 1) << 3)) as i32
+                };
+                total += get(outside.0) - get(self.0);
                 mask ^= 1u64 << i;
                 if total <= best.0 as i32 {
                     best = (total as usize, 64 - mask.leading_zeros() as usize);
@@ -65,7 +72,7 @@ impl Counts {
     }
 }
 #[derive(Default, Copy, Clone)]
-struct Slice {
+pub(super) struct Slice {
     active: u64,
     count: Counts,
 }
@@ -119,13 +126,15 @@ impl Grid {
     }
 }
 pub(super) struct Index<'a> {
-    points: Vec<Slice>,
+    points: &'a mut [Slice],
     pub(super) ys: &'a Grid,
     valid: bool,
 }
 impl<'a> Index<'a> {
-    pub(super) fn new(ys: &'a Grid, rs: &[&Bundle]) -> Self {
-        let mut points = vec![Slice::default(); ys.pts.len() + 1];
+    pub(super) fn new(ys: &'a Grid, rs: &[&Bundle], scratch: &'a mut Vec<Slice>) -> Self {
+        scratch.clear();
+        scratch.resize(ys.pts.len() + 1, Slice::default());
+        let points = scratch.as_mut_slice();
         let mut valid = rs.len() <= 64;
         for (k, b) in rs.iter().take(64).enumerate() {
             let bit = 1u64 << k;
@@ -153,7 +162,7 @@ impl<'a> Index<'a> {
             }
         }
         let mut prev = Slice::default();
-        for p in &mut points {
+        for p in &mut *points {
             p.active ^= prev.active;
             for (a, b) in p.count.0.iter_mut().zip(prev.count.0) {
                 *a ^= b;
@@ -192,7 +201,7 @@ impl<'a> Index<'a> {
         for y in &scan.taps[1..scan.taps.len() - 1] {
             inside.add(self.points[self.ys.at(*y)].active);
         }
-        let ret = inside.min_slot(right.count.sub(left.count), rs, scan);
+        let ret = inside.min_slot(right.count.sub(left.count));
         debug_assert_eq!(ret, scan.best_slot(rs));
         ret
     }
@@ -222,7 +231,8 @@ mod tests {
         let mut rails = vec![];
         for i in 0..=65 {
             let refs: Vec<_> = rails.iter().collect();
-            let index = Index::new(&grid, &refs);
+            let mut buf = vec![];
+            let index = Index::new(&grid, &refs, &mut buf);
             assert_eq!(index.valid, i <= 64);
             for k in 0..20 {
                 let scan = rail((k..k + 2 + k).map(|v| 2 * v).collect());
@@ -247,7 +257,8 @@ mod tests {
             rail((0..16).map(|i| 2 * i + 1).collect()),
         ] {
             let refs = [&other];
-            let index = Index::new(&grid, &refs);
+            let mut buf = vec![];
+            let index = Index::new(&grid, &refs, &mut buf);
             assert!(!index.valid);
             assert_eq!(index.pair(&scan, &refs, usize::MAX), scan.best_slot(&refs));
         }

@@ -24,6 +24,26 @@ mod slots;
 pub(super) use slots::Grid;
 use slots::Index;
 
+// One scratch area per layout. A new query overwrites every populated
+// entry, including when the next destination spans fewer rows.
+#[derive(Default)]
+struct Sweep {
+    ys: Vec<i32>,
+    ends: Vec<usize>,
+    active: Vec<[u64; 2]>,
+    bound: Vec<[usize; 2]>,
+    states: Vec<[(usize, usize, usize); 2]>,
+}
+fn indexes<'a>(
+    grid: &'a Grid,
+    sides: &[Vec<&Bundle>; 2],
+    [a, b]: &'a mut [Vec<slots::Slice>; 2],
+) -> [Index<'a>; 2] {
+    [
+        Index::new(grid, &sides[0], a),
+        Index::new(grid, &sides[1], b),
+    ]
+}
 impl Destination {
     // In the seed only direct returns, one turn and the top cap are offered.
     pub(super) fn index_turns(&mut self, stride: i32) {
@@ -44,7 +64,8 @@ impl Destination {
             list.retain(|b| b.target != self.target);
         }
         let (_, pair, positions) = if turns {
-            let look = sides.each_ref().map(|rs| Index::new(&self.query, rs));
+            let mut buffers = Default::default();
+            let look = indexes(&self.query, sides, &mut buffers);
             self.best_pair(top, |side, b, limit| {
                 look[side].pair(b, &sides[side], limit)
             })
@@ -58,11 +79,18 @@ impl Destination {
         }
     }
 
-    fn route(&self, rails: &mut Vec<Bundle>, stride: i32, pass: usize) {
+    fn route(
+        &self,
+        rails: &mut Vec<Bundle>,
+        stride: i32,
+        pass: usize,
+        slices: &mut [Vec<slots::Slice>; 2],
+        scratch: &mut Sweep,
+    ) {
         rails.retain(|b| b.target != self.target);
         let left = rails.partition_point(|b| b.sign < 0);
         let sides: [Vec<_>; 2] = [&rails[..left], &rails[left..]].map(|rs| rs.iter().collect());
-        let look = sides.each_ref().map(|rs| Index::new(&self.query, rs));
+        let look = indexes(&self.query, &sides, slices);
         let (cost, pair, positions) = self.best_pair(false, |side, b, limit| {
             if b.turn >= BOTTOM {
                 b.best_slot(&sides[side])
@@ -72,9 +100,9 @@ impl Destination {
         });
 
         // Sometimes take a tie to expose different options for neighbouring routes.
-        let limit = cost + usize::from(pass.is_multiple_of(4));
+        let limit = cost + usize::from(pass % 4 < 2);
         let mut insert = if limit > 1 {
-            self.switches(&sides, stride, pass, limit, Some(&look))
+            self.switches(&sides, stride, pass, limit, Some(&look), scratch)
         } else {
             vec![]
         };
@@ -116,7 +144,7 @@ impl Destination {
         if limit == 0 {
             return;
         }
-        let insert = self.switches(&sides, stride, 0, limit, None);
+        let insert = self.switches(&sides, stride, 0, limit, None, &mut Sweep::default());
         if insert.is_empty() {
             return;
         }
@@ -132,6 +160,7 @@ impl Destination {
         pass: usize,
         limit: usize,
         lookup: Option<&[Index; 2]>,
+        scratch: &mut Sweep,
     ) -> Vec<(Bundle, usize)> {
         // Sample different gaps on successive passes in very large drawings.
         let span = (self.last - self.target) / stride;
@@ -145,7 +174,9 @@ impl Destination {
         // A return may approach its destination from above. Try a cap over
         // the start and gaps before the destination, then move monotonically
         // toward the last source so the route cannot cross itself.
-        let mut ys = vec![-1 - self.target];
+        let ys = &mut scratch.ys;
+        ys.clear();
+        ys.push(-1 - self.target);
         let count = self.target / stride;
         let prefix = count.min(if lookup.is_none() { 9 } else { 5 });
         for i in 0..prefix {
@@ -210,6 +241,7 @@ impl Destination {
         // regardless of insertion depth. Use a subset for very busy sides.
         let grid;
         let local;
+        let mut buffers;
         let idx = if let Some(idx) = lookup {
             idx
         } else {
@@ -218,21 +250,27 @@ impl Destination {
             pts.sort_unstable();
             pts.dedup();
             grid = Grid::new(pts, stride);
-            local = sides.each_ref().map(|rs| Index::new(&grid, rs));
+            buffers = Default::default();
+            local = indexes(&grid, sides, &mut buffers);
             &local
         };
-        let ends: Vec<_> = ys.iter().map(|y| idx[0].ys.at(*y)).collect();
-        let active: Vec<_> = ends
-            .iter()
-            .map(|&i| idx.each_ref().map(|t| t.active(i)))
-            .collect();
-
+        let ends = &mut scratch.ends;
+        let active = &mut scratch.active;
+        ends.clear();
+        active.clear();
+        for &y in ys.iter() {
+            let i = idx[0].ys.at(y);
+            ends.push(i);
+            active.push([idx[0].active(i), idx[1].active(i)]);
+        }
         // Bound the rest of the route backwards. Count unavoidable cuts
         // and spine changes, ignoring insertion depth and forced exits.
         // Never prune a path that could still improve the incumbent.
         let initial_limit = limit;
         let mut limit = limit;
-        let mut bound_tail = vec![[0usize; 2]; ys.len()];
+        let bound_tail = &mut scratch.bound;
+        bound_tail.clear();
+        bound_tail.resize(ys.len(), [0usize; 2]);
         for i in (root + 1..end).rev() {
             let mut best = [0, 1].map(|k| (active[i][k] ^ active[end][k]).count_ones() as usize);
             for j in i + 1..end {
@@ -247,7 +285,9 @@ impl Destination {
             bound_tail[i] = best;
         }
         // Cheapest path to a gap on each outgoing side, predecessor and slot.
-        let mut states = vec![[(limit, 0, 0); 2]; ys.len()];
+        let states = &mut scratch.states;
+        states.clear();
+        states.resize(ys.len(), [(limit, 0, 0); 2]);
         states[root] = [(0, 0, 0); 2];
         let mut scan = Bundle {
             turn: 1,
@@ -403,7 +443,15 @@ pub(super) fn refine(
         return;
     }
     // With just one crossing only a planar layout can improve the seed.
-    let passes = passes.min(if price == 1 { 8 } else { 224 });
+    let passes = passes.min(if price == 1 {
+        8
+    } else if price < 6 {
+        52
+    } else if price < 16 {
+        113
+    } else {
+        160
+    });
     let stride = links.len().max(plan.rows.len()) as i32 + 4;
     let mut rank = vec![0; d.nodes.len()];
     for (i, row) in plan.rows.iter().enumerate() {
@@ -443,130 +491,121 @@ pub(super) fn refine(
         }
     }
     best.sort_by_key(|b| b.sign);
-    add_turns(&mut order, &plan.rows, links, &rank, false);
-    let mut budget = size(d, links, boxes, wires);
-    let mut selected = best.clone();
-    let mut accepted = price;
+    add_turns(&mut order, &plan.rows, links, &rank, true);
+    let budget = size(d, links, boxes, wires);
+    let initial = price;
+    // Save only a bounded set of tied or improving routes. Compare their
+    // merged paths before paying for placement, guards and axis packing.
+    let mut pool: Vec<(usize, Vec<Bundle>)> = vec![];
+    let mut scratch = Sweep::default();
+    let mut buffers = Default::default();
     let mut current = vec![];
-    // Deterministic block removal lets adjacent returns trade sides together.
-    // Restart from the best layout and vary both block size and traversal.
     let mut seed = 17u32;
-    // Retry the best unconstrained drawing, then reroute in both directions.
-    // Freeze the accepted width and height before attempting any refinements.
-    let finish = if passes >= 8 { 5 } else { 1 };
-    let end = passes + finish;
-    // Once the original footprint is fixed, try joining farther down
-    // an existing return. Keep the same quadratic work cap on large graphs.
-    let extra = (2_500_000 / n / n).min(16);
-    for pass in 0..end + extra {
-        if pass == end {
-            budget = size(d, links, boxes, wires);
-            for d in &mut order {
-                d.options.retain(|pair| pair[0].turn == 0);
-            }
-            add_turns(&mut order, &plan.rows, links, &rank, true);
-            best.clone_from(&selected);
-            price = accepted;
-        }
-        if pass >= end {
-            let round = pass - end;
-            if round % 4 == 0 {
-                current.clone_from(&best);
-            }
-            for i in 0..order.len() {
-                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                order.swap(i, seed as usize % (1 + i));
-            }
-            if round % 4 == 2 {
-                let take = order.len() / 5;
-                current.retain(|r| !order[..take].iter().any(|d| d.target == r.target));
-            }
-            for d in &order {
-                d.route(&mut current, stride, round);
-            }
-            if round % 4 == 3 {
-                graft(&order, &mut current, stride);
-                for d in &order {
-                    d.polish(&mut current, stride);
-                }
-            }
-        } else if pass == passes {
-            budget = size(d, links, boxes, wires);
+    for pass in 0..passes {
+        if pass.is_multiple_of(4) {
             current.clone_from(&best);
-        } else if pass > passes {
-            current.clone_from(&selected);
-            match pass - passes {
-                1 => order.sort_by_key(|d| -d.target),
-                2 => order.reverse(),
-                3 => order.sort_by_key(|d| d.last),
-                _ => order.reverse(),
-            }
-            for d in &order {
-                d.polish(&mut current, stride);
-            }
-        } else {
-            if pass.is_multiple_of(4) {
-                current.clone_from(&best);
-            }
-            for i in 0..order.len() {
-                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                order.swap(i, seed as usize % (1 + i));
-            }
-            if pass > 0 && pass.is_multiple_of(2) {
-                let take = order.len() * ((pass / 2) % 4 + 1) / 10;
-                current.retain(|b| !order[..take].iter().any(|d| d.target == b.target));
-            }
-            // Mirror a rotating subset before reinsertion to escape local minima.
-            // Every destination is reinserted with its port constraints below.
-            if pass.is_multiple_of(8) {
-                for b in &mut current {
-                    if (b.target / stride + pass as i32 / 4) % 5 == 0 {
-                        b.sign *= -1;
-                    }
-                }
-                current.sort_by_key(|b| b.sign);
-            }
-            for dest in &order {
-                dest.route(&mut current, stride, pass);
-            }
         }
+        for i in 0..order.len() {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            order.swap(i, seed as usize % (1 + i));
+        }
+        if pass > 0 && pass.is_multiple_of(2) {
+            let take = order.len() * ((pass / 2) % 4 + 1) / 10;
+            current.retain(|b| !order[..take].iter().any(|d| d.target == b.target));
+        }
+        // Mirror a rotating subset before reinsertion to escape local minima.
+        // Every destination is reinserted with its port constraints below.
+        if pass.is_multiple_of(8) {
+            for b in &mut current {
+                if (b.target / stride + pass as i32 / 4) % 5 == 0 {
+                    b.sign *= -1;
+                }
+            }
+            current.sort_by_key(|b| b.sign);
+        }
+        for dest in &order {
+            dest.route(&mut current, stride, pass, &mut buffers, &mut scratch);
+        }
+        if pass % 4 == 1 {
+            graft(&order, &mut current, stride);
+        }
+
         let total = cost(&current);
+        if total <= price && total > 2 {
+            let take = if initial < 16 { 2 } else { 4 };
+            if pool.len() == take {
+                pool.remove(0);
+            }
+            pool.push((total, current.clone()));
+        }
         if total < price {
             price = total;
             best.clone_from(&current);
-        }
-        if total >= accepted {
-            continue;
-        }
-        number_lanes(&mut current, true);
-        if pass >= passes {
-            pack_rails(&mut current);
-        }
-        (plan.lanes, plan.bends) = tracks(&current, &mut plan.rows, links);
-        let mut candidate = boxes.to_vec();
-        plan.place(d, links, &mut candidate, spacing);
-        let mut paths = spine_wires(d, links, &candidate, plan);
-        for margin in if pass >= end {
-            [4, 2]
-        } else if pass < passes {
-            [10, 8]
-        } else {
-            [8, 4]
-        } {
-            compact::pack_with_margin(d, links, &mut candidate, &mut paths, margin);
-            let (w, h) = size(d, links, &candidate, &paths);
-            if w <= budget.0 && h <= budget.1 {
-                selected.clone_from(&current);
-                accepted = total;
-                boxes.copy_from_slice(&candidate);
-                *wires = paths;
+            if price == 0 {
                 break;
             }
         }
-        if accepted == 0 {
-            break;
+    }
+    // Independent local optima respond differently to moving a merge.
+    pool.insert(0, (price, best.clone()));
+    let mut winner = (initial, usize::MAX);
+    for (mut value, mut candidate) in pool {
+        if value > winner.0 + 3 {
+            continue;
+        }
+        for round in 0..2 {
+            if value == 0 {
+                break;
+            }
+            if round == 0 {
+                order.sort_by_key(|d| -d.target);
+            } else {
+                order.reverse();
+            }
+            graft(&order, &mut candidate, stride);
+            for dest in &order {
+                dest.polish(&mut candidate, stride);
+            }
+            value = cost(&candidate);
+        }
+        if value <= winner.0 + 1 {
+            for dest in &order {
+                reduce_pairs(dest, &mut candidate, stride);
+            }
+            value = cost(&candidate);
+            if value <= winner.0 {
+                let pairs = pair_count(&candidate);
+                if (value, pairs) < winner {
+                    winner = (value, pairs);
+                    best = candidate;
+                }
+            }
         }
     }
+    for d in order.iter().rev() {
+        reduce_pairs(d, &mut best, stride);
+    }
+    order.sort_by_key(|d| d.target);
+    for d in &order {
+        reduce_pairs(d, &mut best, stride);
+    }
+    price = cost(&best);
+    if price <= initial {
+        number_lanes(&mut best, true);
+        pack_rails(&mut best);
+        (plan.lanes, plan.bends) = tracks(&best, &mut plan.rows, links);
+        let mut candidate = boxes.to_vec();
+        plan.place(d, links, &mut candidate, spacing);
+        let mut paths = spine_wires(d, links, &candidate, plan);
+        compact::pack_with_margin(d, links, &mut candidate, &mut paths, 2);
+        let (w, h) = size(d, links, &candidate, &paths);
+        if w <= budget.0 && h <= budget.1 {
+            boxes.copy_from_slice(&candidate);
+            *wires = paths;
+            return;
+        }
+    }
+    compact::pack_with_margin(d, links, boxes, wires, 2);
 }
 
 // Equal-cost overlaps can use either lane order. Number from both
@@ -700,5 +739,202 @@ fn graft(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
             rails.retain(|b| b.target != target);
             Destination::insert(rails, left, picked);
         }
+    }
+}
+
+// Count actual paths on a shared segment. The root tap carries the
+// entire branch, an intermediate horizontal tap only its own feeders.
+// Each child changes sides at its own unique turn on the way to the root.
+fn traffic(rails: &[Bundle], b: &Bundle, y: i32) -> usize {
+    let root = if b.taps.contains(&b.target) {
+        b.target
+    } else {
+        b.turn
+    };
+    let mut n = 0;
+    for &t in &b.taps {
+        if t == root
+            || y < root.min(t)
+            || y > root.max(t)
+            || (y != root && t != y && b.taps.contains(&y))
+        {
+            continue;
+        }
+        n += if let Some(branch) = rails.iter().find(|a| {
+            a.target == b.target && a.sign != b.sign && a.turn == t && !a.taps.contains(&a.target)
+        }) {
+            traffic(rails, branch, t)
+        } else {
+            1
+        };
+    }
+    n
+}
+fn trace(a: &[Bundle], outer: &Bundle, b: &[Bundle], inner: &Bundle) -> usize {
+    if outer.start() >= inner.end() || inner.start() >= outer.end() {
+        return 0;
+    }
+    outer
+        .taps
+        .iter()
+        .filter(|&&y| inner.start() < y && y < inner.end())
+        .map(|&y| traffic(a, outer, y) * traffic(b, inner, y))
+        .sum()
+}
+fn pair_count(rails: &[Bundle]) -> usize {
+    let mut count = 0;
+    for (i, b) in rails.iter().enumerate() {
+        if b.spine_cost() != 0 {
+            count += traffic(rails, b, b.turn);
+        }
+        for a in &rails[..i] {
+            if a.sign == b.sign && a.target != b.target {
+                count += trace(rails, b, rails, a);
+            }
+        }
+    }
+    count
+}
+
+// Compare sites first, followed by the number of individual paths involved.
+fn pressure(rails: &[Bundle], target: i32) -> (usize, usize) {
+    let mut cost = (0, 0);
+    for (i, b) in rails.iter().enumerate() {
+        if b.target != target {
+            continue;
+        }
+        if b.spine_cost() > 0 {
+            cost.0 += 1;
+            cost.1 += traffic(rails, b, b.turn);
+        }
+        for (j, a) in rails.iter().enumerate() {
+            if a.target == target || a.sign != b.sign {
+                continue;
+            }
+            let (outer, inner) = if j < i { (b, a) } else { (a, b) };
+            cost.0 += outer.cuts(inner);
+            cost.1 += trace(rails, outer, rails, inner);
+        }
+    }
+    cost
+}
+// With neighbours fixed, compare exact merges against the best multi-turn
+// path, avoiding turns claimed during the preceding polishing sweep.
+fn reduce_pairs(d: &Destination, rails: &mut Vec<Bundle>, stride: i32) {
+    let mut best = pressure(rails, d.target);
+    let limit = best.0 + 1;
+    if best.0 == 0 {
+        return;
+    }
+    let mut sides: [Vec<&Bundle>; 2] = Default::default();
+    for a in rails.iter().filter(|b| b.target != d.target) {
+        sides[usize::from(a.sign > 0)].push(a);
+    }
+    let mut chosen = vec![];
+    let mut check = |insert: Vec<(Bundle, usize)>| {
+        if insert.is_empty() {
+            return;
+        }
+        let mut score = (0, 0);
+        let tree: Vec<_> = insert.iter().map(|p| p.0.clone()).collect();
+        for (b, slot) in &insert {
+            if b.spine_cost() > 0 {
+                score.0 += 1;
+                score.1 += traffic(&tree, b, b.turn);
+            }
+            for (i, a) in sides[usize::from(b.sign > 0)].iter().enumerate() {
+                if b.end() <= a.start() || a.end() <= b.start() {
+                    continue;
+                }
+                if i < *slot {
+                    score.0 += b.cuts(a);
+                    score.1 += trace(&tree, b, rails, a);
+                } else {
+                    score.0 += a.cuts(b);
+                    score.1 += trace(rails, a, &tree, b);
+                }
+                if score >= best {
+                    return;
+                }
+            }
+        }
+        if score < best {
+            chosen = insert;
+            best = score;
+        }
+    };
+
+    check(d.switches(&sides, stride, 0, limit, None, &mut Sweep::default()));
+    let mut buffers = Default::default();
+    let idx = indexes(&d.query, &sides, &mut buffers);
+    for pair in &d.options {
+        let turn = pair[0].turn;
+        if turn != 0 && sides.iter().flatten().any(|a| a.turn == turn) {
+            continue;
+        }
+        let mut total = usize::from(pair[0].crosses_spine());
+        let mut slots = [0; 2];
+        for (k, b) in pair.iter().enumerate() {
+            if total >= limit {
+                break;
+            }
+            let (cuts, slot) = if turn >= BOTTOM {
+                b.best_slot(&sides[k])
+            } else {
+                idx[k].pair(b, &sides[k], limit - total)
+            };
+            total += cuts;
+            slots[k] = slot;
+        }
+        if total < limit {
+            check(
+                pair.iter()
+                    .cloned()
+                    .zip(slots)
+                    .filter(|(b, _)| b.turn != 0 || !b.members.is_empty())
+                    .collect(),
+            );
+        }
+    }
+    if !chosen.is_empty() {
+        let left = sides[0].len();
+        rails.retain(|b| b.target != d.target);
+        Destination::insert(rails, left, chosen);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merged_taps_count_feeders_only_on_their_common_path() {
+        let trunk = Bundle {
+            target: 10,
+            sign: 1,
+            taps: vec![10, 30, 50],
+            ..Default::default()
+        };
+        let branch = Bundle {
+            target: 10,
+            sign: -1,
+            turn: 30,
+            taps: vec![30, 60, 80],
+            ..Default::default()
+        };
+        let outer = Bundle {
+            target: 20,
+            sign: 1,
+            taps: vec![20, 40],
+            ..Default::default()
+        };
+        let rails = [trunk, branch, outer];
+        assert_eq!(traffic(&rails, &rails[0], 10), 3);
+        assert_eq!(traffic(&rails, &rails[0], 30), 2);
+        assert_eq!(traffic(&rails, &rails[0], 40), 1);
+        // Two cuts on the trunk, plus the feeder crossing the spine.
+        assert_eq!(cost(&rails), 3);
+        assert_eq!(pair_count(&rails), 3 + 1 + 2);
+        assert_eq!(pressure(&rails, 20), (2, 4));
     }
 }

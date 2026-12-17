@@ -15,15 +15,20 @@ use scene::{Caption, Panel, Scene};
 use std::{collections::VecDeque, fmt::Write};
 
 pub(crate) fn xml(value: &str) -> String {
-    value
-        .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}'))
-        .collect::<String>()
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    let mut escaped = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            '\u{fffe}' | '\u{ffff}' => (),
+            _ if c.is_control() => (),
+            _ => escaped.push(c),
+        }
+    }
+    escaped
 }
 
 // Use the same conservative text metrics in the browser, WASM and the CLI.
@@ -75,6 +80,9 @@ impl Label {
     }
 
     fn styled(mut self, n: &Node, prefix: &str) -> Self {
+        if n.properties.is_empty() {
+            return self;
+        }
         let key = |suffix: &str| {
             n.properties
                 .get(&format!("ink.{prefix}{suffix}"))
@@ -1212,6 +1220,14 @@ mod tests {
         assert!(svg.contains(&format!(
             r#"data-x="-400" data-y="700" data-base-x="{x}" data-base-y="{y}""#
         )));
+    }
+
+    #[test]
+    fn xml_removes_controls_and_escapes_each_character_once() {
+        assert_eq!(
+            xml("한글🪴\n\u{0085}\u{fffe}\u{ffff}&<>\"'&amp;"),
+            "한글🪴&amp;&lt;&gt;&quot;&apos;&amp;amp;"
+        );
     }
 
     #[test]

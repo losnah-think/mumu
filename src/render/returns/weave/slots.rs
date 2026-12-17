@@ -30,43 +30,35 @@ impl Counts {
     fn min_slot(self, outside: Self) -> (usize, usize) {
         // Crossing this slot adds self, removes outside.
         let mut earlier = 0u64;
-        let mut later = 0u64;
+        let mut differ = 0u64;
         for (a, b) in self.0.into_iter().zip(outside.0) {
             earlier = (earlier & !(a ^ b)) | (a & !b);
-            later = (later & !(a ^ b)) | (b & !a);
+            differ |= a ^ b;
         }
-        // Start immediately beyond the last strictly beneficial move.
-        // Rescan only where positive and negative deltas are interleaved.
-        // On ties prefer the innermost slot, just like Bundle::best_slot.
-        let hi = (64 - later.leading_zeros()) as usize;
-        let lo = earlier.trailing_zeros() as usize;
-        let before = if hi >= 64 { !0u64 } else { (1u64 << hi) - 1 };
-        let mut total = 0i32;
-        for (i, (a, b)) in self.0.into_iter().zip(outside.0).enumerate() {
-            total += (((a & before) | (b & !before)).count_ones() as i32) << i;
-        }
-        let mut best = (total as usize, hi);
-        if hi > lo {
-            let mut mask = (earlier | later) & before;
-            while mask != 0 {
-                let i = 63 - mask.leading_zeros() as usize;
-                if i < lo {
-                    break;
-                }
-                // Read both directed costs from the bit planes. The tap lists
-                // have already been scanned when building this index.
-                let get = |a: [u64; 4]| {
-                    (((a[0] >> i) & 1)
-                        | (((a[1] >> i) & 1) << 1)
-                        | (((a[2] >> i) & 1) << 2)
-                        | (((a[3] >> i) & 1) << 3)) as i32
-                };
-                total += get(outside.0) - get(self.0);
-                mask ^= 1u64 << i;
-                if total <= best.0 as i32 {
-                    best = (total as usize, 64 - mask.leading_zeros() as usize);
-                }
+        // A minimum is at slot zero or directly after the last improving
+        // move before a worsening one. Skip neutral and monotone runs.
+        let mut best = (usize::MAX, 0);
+        let mut beneficial = differ & !earlier;
+        loop {
+            let slot = (64 - beneficial.leading_zeros()) as usize;
+            let before = if slot == 64 {
+                !0u64
+            } else {
+                (1u64 << slot) - 1
+            };
+            let mut total = 0usize;
+            for (i, (a, b)) in self.0.into_iter().zip(outside.0).enumerate() {
+                total += (((a & before) | (b & !before)).count_ones() as usize) << i;
             }
+            if total <= best.0 {
+                best = (total, slot);
+            }
+            let worse = earlier & before;
+            if worse == 0 {
+                break;
+            }
+            let stop = 63 - worse.leading_zeros();
+            beneficial &= (1u64 << stop) - 1;
         }
         best
     }
@@ -141,7 +133,7 @@ impl Grid {
 pub(super) struct Index<'a> {
     points: &'a mut [Slice],
     pub(super) ys: &'a Grid,
-    valid: bool,
+    pub(super) valid: bool,
 }
 impl<'a> Index<'a> {
     pub(super) fn new(ys: &'a Grid, rs: &[&Bundle], scratch: &'a mut Vec<Slice>) -> Self {

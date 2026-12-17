@@ -515,8 +515,8 @@ impl Plan {
                     && !n.properties.contains_key("ink.rankGap")
             })
         {
-            return (main + guard_space / 2 - 7)
-                .max(side + guard_space / 2 + if review { 10 } else { 0 });
+            return (main + guard_space / 2 - if review { 19 } else { 23 })
+                .max(side + guard_space / 2 - if review { 2 } else { 12 });
         }
         if (review || !self.bends.tracks.is_empty())
             && d.nodes.first().is_some_and(|node| {
@@ -563,7 +563,7 @@ impl Plan {
                 {
                     top + 22
                 } else {
-                    (body_y + 40).max(top + 4)
+                    (body_y + 36).max(top)
                 };
                 for &j in side {
                     let node = &mut boxes[j];
@@ -639,6 +639,11 @@ impl Bundle {
 
     // Only the outer rail's horizontal legs cut across the inner rail.
     fn cuts(&self, inner: &Self) -> usize {
+        if let [a, b] = self.taps[..] {
+            let l = inner.start();
+            let r = inner.end();
+            return usize::from(l < a && a < r) + usize::from(l < b && b < r);
+        }
         self.taps
             .iter()
             .filter(|&&t| inner.start() < t && t < inner.end())
@@ -846,6 +851,7 @@ struct Destination {
     pins: Vec<weave::Pin>,
     early: Option<i32>,
     query: weave::Grid,
+    options_at: Vec<weave::PairIndex>,
 }
 
 impl Destination {
@@ -854,12 +860,33 @@ impl Destination {
         top: bool,
         mut slot: impl FnMut(usize, &Bundle, usize) -> (usize, usize),
     ) -> (usize, &[Bundle; 2], [usize; 2]) {
+        self.choose_pair(
+            top,
+            self.options.iter().map(|pair| pair[0].turn),
+            |i, limit| {
+                let left = slot(0, &self.options[i][0], limit);
+                if left.0 >= limit {
+                    return None;
+                }
+                let right = slot(1, &self.options[i][1], limit - left.0);
+                Some((left.0 + right.0, [left.1, right.1]))
+            },
+        )
+    }
+
+    // Both the scalar and indexed searches keep the first minimum. A top
+    // cap may replace an equal price only when preferred by this pass.
+    fn choose_pair(
+        &self,
+        top: bool,
+        turns: impl Iterator<Item = i32>,
+        mut evaluate: impl FnMut(usize, usize) -> Option<(usize, [usize; 2])>,
+    ) -> (usize, &[Bundle; 2], [usize; 2]) {
         let mut price = (usize::MAX, usize::MAX);
-        let mut choice = (&self.options[0], [0, 0]);
-        for pair in &self.options {
-            // A track between two rows crosses the approval spine once.
-            let extra = usize::from(pair[0].crosses_spine());
-            let penalty = usize::from((pair[0].turn < 0) != top);
+        let mut choice = (0, [0, 0]);
+        for (i, turn) in turns.enumerate() {
+            let extra = usize::from((1..BOTTOM).contains(&turn));
+            let penalty = usize::from((turn < 0) != top);
             let limit = price
                 .0
                 .saturating_add(usize::from(penalty < price.1))
@@ -867,21 +894,19 @@ impl Destination {
             if limit == 0 {
                 continue;
             }
-            let left = slot(0, &pair[0], limit);
-            if left.0 >= limit {
+            let Some((sum, slots)) = evaluate(i, limit) else {
                 continue;
-            }
-            let right = slot(1, &pair[1], limit - left.0);
-            let cost = (left.0 + right.0 + extra, penalty);
+            };
+            let cost = (sum + extra, penalty);
             if cost < price {
                 price = cost;
-                choice = (pair, [left.1, right.1]);
+                choice = (i, slots);
                 if price == (0, 0) {
                     break;
                 }
             }
         }
-        (price.0, choice.0, choice.1)
+        (price.0, &self.options[choice.0], choice.1)
     }
 }
 
@@ -943,6 +968,7 @@ fn destinations(rows: &[Row], links: &[Link], rank: &[i32]) -> Vec<Destination> 
                 pins: branches,
                 early: None,
                 query: Default::default(),
+                options_at: Vec::new(),
             }
         })
         .collect()
@@ -1174,15 +1200,20 @@ fn spine_wires(d: &Diagram, links: &[Link], boxes: &[Bounds], plan: &Plan) -> Ve
             let label = Label::new(&guard(text), 160).styled(&d.nodes[i], "arrow.");
             let label_width = label.w;
             // The return label must clear the approval stem and fit vertically.
+            let clearance = if plan.refined {
+                (label_width / 2 + 16).max(45)
+            } else {
+                (label_width / 2 + 28).max(57)
+            };
             let inner = (shared_gutter || row.sign < 0)
-                && b.x.abs() - b.rx >= (label_width / 2 + 28).max(57)
-                && a.x.abs() - a.rx >= (label_width / 2 + 28).max(57)
+                && b.x.abs() - b.rx >= clearance
+                && a.x.abs() - a.rx >= clearance
                 && a.y - a.ry - b.y - b.ry >= label.h + 8;
             let sign = if inner { -row.sign } else { row.sign };
             let start = a.x + sign * a.rx;
             let end = b.x + sign * b.rx;
             let x = if inner {
-                sign * ((start * sign).max(end * sign) + 18)
+                sign * ((start * sign).max(end * sign) + if plan.refined { 6 } else { 18 })
             } else {
                 sign * ((start * sign + label_width + 28).max(end * sign + 32))
             };
@@ -1219,7 +1250,11 @@ fn spine_wires(d: &Diagram, links: &[Link], boxes: &[Bounds], plan: &Plan) -> Ve
             let b = boxes[j];
             let lane = plan.lanes[k];
             let sign = lane.signum();
-            let rail_x = |l: i32| l.signum() * (extent[usize::from(l > 0)] + PITCH * (l.abs() - 1));
+            let rail_x = |l: i32| {
+                l.signum()
+                    * (extent[usize::from(l > 0)]
+                        + PITCH * (l.abs() - i32::from(!plan.refined || shared_gutter)))
+            };
             let rail = rail_x(lane);
             let turns = plan
                 .bends
@@ -1345,7 +1380,7 @@ fn spine_wires(d: &Diagram, links: &[Link], boxes: &[Bounds], plan: &Plan) -> Ve
                             / 2
                             + 12;
                         let distance = (b.x - start).abs();
-                        start + (b.x - start).signum() * (distance / 2).max(need).min(distance)
+                        start + (b.x - start).signum() * (distance / 2).max(need)
                     } else {
                         (start + b.x) / 2
                     },
@@ -1369,7 +1404,108 @@ fn spine_wires(d: &Diagram, links: &[Link], boxes: &[Bounds], plan: &Plan) -> Ve
             color: colors.get(&chain).copied().unwrap_or("#687f93"),
         });
     }
+    if plan.refined {
+        join_early(&mut result, links, &plan.lanes, extent);
+    }
     result
+}
+// A feeder need not extend all the way to its tree's outermost rail.
+// Turn early when it can meet a sibling in a clear inner strip. The
+// upstream horizontal then crosses each intervening rail just once.
+fn join_early(paths: &mut [Option<Wire>], links: &[Link], rails: &[i32], extent: [i32; 2]) {
+    let mut lanes = Vec::new();
+    let mut taps = Vec::new();
+    let mut feeds = Vec::new();
+    for (e, wire) in paths.iter().enumerate() {
+        if rails[e] == 0 {
+            continue;
+        }
+        let p = &wire.as_ref().unwrap().points;
+        let i = usize::from(p[0].0 == p[1].0);
+        let x = p[i + 1].0;
+        if x.abs() > extent[usize::from(x > 0)] {
+            feeds.push((e, i));
+        }
+        for v in p.windows(2) {
+            let [(x, y), (u, z)] = [v[0], v[1]];
+            if x == u {
+                lanes.push((x, y.min(z), y.max(z)));
+            } else {
+                taps.push((y, x.min(u), x.max(u)));
+            }
+        }
+    }
+    // Once another branch follows a horizontal segment, keep its
+    // owner in place. The original occupancy stays conservative.
+    let mut fixed = vec![false; paths.len()];
+    for (e, i) in feeds {
+        if fixed[e] {
+            continue;
+        }
+        let p = &paths[e].as_ref().unwrap().points;
+        let (x, y) = p[i + 1];
+        let sign = x.signum();
+        let start = extent[usize::from(sign > 0)];
+        let Some(inner) = lanes
+            .iter()
+            .filter_map(|&(u, lo, hi)| {
+                (u * sign > 0 && u * sign < x.abs() && lo < y && y < hi).then_some(u.abs())
+            })
+            .min()
+        else {
+            continue;
+        };
+        let mut choice = None;
+        let mut near = i32::MAX;
+        for (k, wire) in paths.iter().enumerate() {
+            if e == k || rails[k] == 0 || links[e].1 != links[k].1 {
+                continue;
+            }
+            let other = &wire.as_ref().unwrap().points;
+            for (j, w) in other.windows(2).enumerate() {
+                let [(u, z), (v, t)] = [w[0], w[1]];
+                if z != t
+                    || z == y
+                    || u == x && z != p[i + 2].1
+                    || !(p[i + 2].1.min(y)..=p[i + 2].1.max(y)).contains(&z)
+                    || (y - z).abs() >= near
+                    || u != x && v != x
+                {
+                    continue;
+                }
+                let lo = z.min(y);
+                let hi = z.max(y);
+                let mut d = inner - PITCH;
+                while d >= start {
+                    let a = sign * d;
+                    if u.min(v) < a
+                        && a < u.max(v)
+                        && !lanes.iter().any(|&(r, l, h)| r == a && lo <= h && l <= hi)
+                        && !taps
+                            .iter()
+                            .any(|&(row, l, h)| lo < row && row < hi && l <= a && a <= h)
+                    {
+                        // A sibling must lead in the same direction after the join.
+                        if v == x && other.get(j + 2).is_none_or(|&(_, b)| b != p[i + 2].1) {
+                            break;
+                        }
+                        choice = Some((k, j, a, z));
+                        near = (y - z).abs();
+                        break;
+                    }
+                    d -= PITCH;
+                }
+            }
+        }
+        if let Some((k, j, a, z)) = choice {
+            let mut points = p[..=i].to_vec();
+            points.extend([(a, y), (a, z)]);
+            points.extend_from_slice(&paths[k].as_ref().unwrap().points[j + 1..]);
+            paths[e].as_mut().unwrap().points = points;
+            lanes.push((a, z.min(y), z.max(y)));
+            fixed[k] = true;
+        }
+    }
 }
 
 // Draw a dot only at a shared tail. A different destination always passes
@@ -1380,7 +1516,8 @@ pub(super) fn crossings(
     links: &[Link],
 ) -> usize {
     // Index the horizontal segments once. Vertical segments only visit
-    // rows strictly inside their span, including all coincident wires.
+    // rows in their span. A vertical ending on a shared horizontal leg
+    // is a junction. Only strict interior intersections need bridges.
     let mut rows = Vec::with_capacity(wires.len());
     let mut joins = BTreeMap::<Point, usize>::new();
     let mut tails = BTreeMap::<(usize, Point), Vec<usize>>::new();
@@ -1428,12 +1565,24 @@ pub(super) fn crossings(
             let x = v[0].0;
             let lo = v[0].1.min(v[1].1);
             let hi = v[0].1.max(v[1].1);
-            let start = rows.partition_point(|row| row.0 <= lo);
+            let start = rows.partition_point(|row| row.0 < lo);
             for &(y, from, to, i) in &rows[start..] {
-                if y >= hi {
+                if y > hi {
                     break;
                 }
                 if i == j {
+                    continue;
+                }
+                if y == lo || y == hi {
+                    if y == v[1].1
+                        && from.min(to) < x
+                        && x < from.max(to)
+                        && canvas.is_some()
+                        && links[i].1 == links[j].1
+                        && wires[i].as_ref().unwrap().points.last() == b.points.last()
+                    {
+                        joins.insert((x, y), i.max(j));
+                    }
                     continue;
                 }
                 if from.min(to) < x && x < from.max(to) {
@@ -1488,6 +1637,59 @@ pub(super) fn crossings(
 mod tests {
     use super::*;
     use crate::parse;
+
+    #[test]
+    fn early_join_keeps_both_ports_and_stops_at_obstacles() {
+        let make = |points| {
+            Some(Wire {
+                points,
+                label: (0, 0),
+                chain: None,
+                color: "#012",
+            })
+        };
+        let mut paths = vec![
+            make(vec![(10, 100), (136, 100), (136, 0), (10, 0)]),
+            make(vec![(10, 200), (136, 200), (136, 0), (10, 0)]),
+            make(vec![(10, 240), (118, 240), (118, 50), (10, 50)]),
+        ];
+        let links = [(1, 0, ""), (2, 0, ""), (3, 4, "")];
+        let mut distinct = paths.clone();
+        join_early(
+            &mut distinct,
+            &[(1, 0, ""), (2, 5, ""), (3, 4, "")],
+            &[3, 3, 2],
+            [100; 2],
+        );
+        assert_eq!(
+            distinct[1].as_ref().unwrap().points,
+            paths[1].as_ref().unwrap().points
+        );
+        let mut blocked = paths.clone();
+        blocked[2].as_mut().unwrap().points[2..].copy_from_slice(&[(118, 150), (10, 150)]);
+        join_early(&mut blocked, &links, &[3, 3, 2], [100; 2]);
+        assert_eq!(
+            blocked[1].as_ref().unwrap().points,
+            paths[1].as_ref().unwrap().points
+        );
+        assert_eq!(crossings(None, &paths, &links), 2);
+        join_early(&mut paths, &links, &[3, 3, 2], [100; 2]);
+        assert_eq!(
+            paths[1].as_ref().unwrap().points,
+            [
+                (10, 200),
+                (100, 200),
+                (100, 100),
+                (136, 100),
+                (136, 0),
+                (10, 0)
+            ]
+        );
+        let mut canvas = Canvas::default();
+        assert_eq!(crossings(Some(&mut canvas), &paths, &links), 2);
+        assert_eq!(canvas.body.matches("data-flow-bridge=").count(), 1);
+        assert!(canvas.body.contains(r#"data-flow-join="100 100""#));
+    }
 
     #[test]
     fn progressive_render_and_renames_match_a_fresh_layout() {

@@ -44,7 +44,88 @@ fn indexes<'a>(
         Index::new(grid, &sides[1], b),
     ]
 }
+// Only grid coordinates are cached. Repricing still uses the live rails.
+// Each grid holds distinct nonnegative i32 ranks and one negative cap.
+pub(super) struct PairIndex {
+    endpoints: [[u32; 3]; 2],
+    turn: i32,
+}
+impl PairIndex {
+    #[inline]
+    fn bound(&self, side: usize, index: &Index) -> usize {
+        let [a, b, c] = self.endpoints[side];
+        let l = index.active(a as usize);
+        let r = index.active(b as usize);
+        let m = index.active(c as usize);
+        ((l ^ r) | (l ^ m)).count_ones() as usize
+    }
+}
 impl Destination {
+    fn index_pairs(&mut self) {
+        self.options_at = self
+            .options
+            .iter()
+            .map(|pair| PairIndex {
+                turn: pair[0].turn,
+                endpoints: pair.each_ref().map(|b| {
+                    if b.turn == 0 && b.members.is_empty() {
+                        [0; 3]
+                    } else {
+                        [
+                            self.query.at(b.start()) as u32,
+                            self.query.at(b.end()) as u32,
+                            self.query.at(b.taps[1]) as u32,
+                        ]
+                    }
+                }),
+            })
+            .collect();
+    }
+    fn best_indexed(
+        &self,
+        top: bool,
+        look: &[Index; 2],
+        sides: &[Vec<&Bundle>; 2],
+    ) -> (usize, &[Bundle; 2], [usize; 2]) {
+        if !(look[0].valid && look[1].valid) {
+            return self.best_pair(top, |side, b, limit| {
+                look[side].pair(b, &sides[side], limit)
+            });
+        }
+        self.choose_pair(
+            top,
+            self.options_at.iter().map(|key| key.turn),
+            |p, limit| {
+                let key = &self.options_at[p];
+                // Each side contributes at least one crossing per rail separating
+                // its endpoints or its first intermediate feeder. Only price the
+                // full pair if these two lower bounds fit the remaining budget.
+                let bound = |side: usize| key.bound(side, &look[side]);
+                let left = bound(0);
+                if left >= limit {
+                    return None;
+                }
+                let right = bound(1);
+                if left + right >= limit {
+                    return None;
+                }
+                let exact = |side: usize| {
+                    let [a, b, _] = key.endpoints[side];
+                    if a == b {
+                        return (0, 0);
+                    }
+                    look[side].best(a as usize, b as usize, &self.options[p][side], &sides[side])
+                };
+                let l = exact(0);
+                if l.0 + right >= limit {
+                    return None;
+                }
+                let r = exact(1);
+                Some((l.0 + r.0, [l.1, r.1]))
+            },
+        )
+    }
+
     // In the seed only direct returns, one turn and the top cap are offered.
     pub(super) fn index_turns(&mut self, stride: i32) {
         let mut pts = vec![-1 - self.target, self.target];
@@ -58,6 +139,7 @@ impl Destination {
         pts.sort_unstable();
         pts.dedup();
         self.query = Grid::new(pts, stride);
+        self.index_pairs();
     }
     pub(super) fn reinsert<'a>(&'a self, sides: &mut [Vec<&'a Bundle>; 2], top: bool, turns: bool) {
         for list in sides.iter_mut() {
@@ -66,9 +148,7 @@ impl Destination {
         let (_, pair, positions) = if turns {
             let mut buffers = Default::default();
             let look = indexes(&self.query, sides, &mut buffers);
-            self.best_pair(top, |side, b, limit| {
-                look[side].pair(b, &sides[side], limit)
-            })
+            self.best_indexed(top, &look, sides)
         } else {
             self.best_pair(top, |side, b, _| b.best_slot(&sides[side]))
         };
@@ -91,9 +171,7 @@ impl Destination {
         let left = rails.partition_point(|b| b.sign < 0);
         let sides: [Vec<_>; 2] = [&rails[..left], &rails[left..]].map(|rs| rs.iter().collect());
         let look = indexes(&self.query, &sides, slices);
-        let (cost, pair, positions) = self.best_pair(false, |side, b, limit| {
-            look[side].pair(b, &sides[side], limit)
-        });
+        let (cost, pair, positions) = self.best_indexed(false, &look, &sides);
 
         // Sometimes take a tie to expose different options for neighbouring routes.
         let limit = cost + usize::from(pass % 4 < 2);
@@ -181,9 +259,6 @@ impl Destination {
                 ys[a] = t;
             }
         }
-        if ys.len() != taken {
-            ys.sort_unstable();
-        }
         // Also try the opposite ordering where several routes change
         // sides in one gap. Reserve disjoint ranks for the two orders.
         if lookup.is_none() {
@@ -221,6 +296,8 @@ impl Destination {
             }
             ys.sort_unstable();
             ys.dedup();
+        } else if ys.len() != taken {
+            ys.sort_unstable();
         }
         ys.push(self.last);
         let end = ys.len() - 1;
@@ -299,16 +376,69 @@ impl Destination {
         let bound_tail = &mut scratch.bound;
         bound_tail.clear();
         bound_tail.resize(ys.len(), [0usize; 2]);
-        for i in (root + 1..end).rev() {
-            let mut best = [0, 1].map(|k| (active[i][k] ^ active[end][k]).count_ones() as usize);
-            for j in i + 1..end {
-                if best[0] <= 1 && best[1] <= 1 {
+        // These bounds count sites before the optional pair weights.
+        // A larger value could overflow when rescaled in WebAssembly.
+        let impossible = initial_limit / scale;
+        let last_fixed = self.pins.last().unwrap().1;
+        let mut first = self.pins.len();
+        for i in (0..end).rev() {
+            while first > 0 && self.pins[first - 1].0 > ys[i] {
+                first -= 1;
+            }
+            let from = active[i];
+            // A lone final feeder needs no intermediate-mask bookkeeping.
+            // Only its own side may take the final leg.
+            if first + 1 == self.pins.len() {
+                let mut best = [0, 1].map(|k| {
+                    if last_fixed != 0 && usize::from(last_fixed > 0) != k {
+                        impossible
+                    } else {
+                        (from[k] ^ active[end][k]).count_ones() as usize
+                    }
+                });
+                for j in i.max(root) + 1..end {
+                    if best[0] <= 1 && best[1] <= 1 {
+                        break;
+                    }
+                    let [a, b] = bound_tail[j];
+                    let [l, r] = active[j];
+                    best[0] = best[0].min(1 + b + (from[0] ^ l).count_ones() as usize);
+                    best[1] = best[1].min(1 + a + (from[1] ^ r).count_ones() as usize);
+                }
+                bound_tail[i] = best;
+                continue;
+            }
+            let mut best = [impossible; 2];
+            let mut cursor = first;
+            let mut need = [0u64; 2];
+            let mut forced = 0;
+            for j in i.max(root) + 1..=end {
+                while cursor < self.pins.len() && self.pins[cursor].0 <= ys[j] {
+                    let (y, side, _) = self.pins[cursor];
+                    cursor += 1;
+                    if side != 0 {
+                        forced |= 1 << usize::from(side > 0);
+                    }
+                    if y < ys[j] {
+                        let at = idx[0].ys.at(y);
+                        for k in 0..2 {
+                            if idx[k].valid {
+                                need[k] |= from[k] ^ idx[k].active(at);
+                            }
+                        }
+                    }
+                }
+                if forced == 3 {
                     break;
                 }
-                let [a, b] = bound_tail[j];
-                let [l, r] = active[j];
-                best[0] = best[0].min(1 + b + (active[i][0] ^ l).count_ones() as usize);
-                best[1] = best[1].min(1 + a + (active[i][1] ^ r).count_ones() as usize);
+                let prior = bound_tail[j];
+                for k in 0..2 {
+                    if forced == (2 >> k) {
+                        continue;
+                    }
+                    let bound = ((from[k] ^ active[j][k]) | need[k]).count_ones() as usize;
+                    best[k] = best[k].min(bound + usize::from(j < end) + prior[1 - k]);
+                }
             }
             bound_tail[i] = best;
         }
@@ -326,7 +456,7 @@ impl Destination {
             scan.taps.extend([ys[i], self.target]);
             for (side, rs) in sides.iter().enumerate() {
                 let bound = (active[i][side] ^ active[root][side]).count_ones() as usize;
-                if (bound + usize::from(i > 0)) * scale >= limit {
+                if (bound + usize::from(i > 0) + bound_tail[i][1 - side]) * scale >= limit {
                     continue;
                 }
                 let (cuts, slot) = idx[side].best(ends[i], ends[root], &scan, rs);
@@ -350,26 +480,45 @@ impl Destination {
                 continue;
             }
             scan.taps.clear();
-            scan.taps.push(ys[i]);
+            // Reuse the moving endpoint. Only a new feeder extends this slice.
+            scan.taps.extend([ys[i], ys[i]]);
             let mut k = self.pins.partition_point(|p| p.0 <= ys[i]);
             let mut forced = 0;
+            let from = states[i];
+            let masks = active[i];
+            let start = ends[i];
+            // A rail separating the first endpoint from an intermediate
+            // feeder must be crossed even if both endpoints lie outside.
+            // Count each such rail once, together with the endpoint bound.
+            let mut required = [0u64; 2];
             for j in i.max(root) + 1..=end {
+                let to = active[j];
+                let tail = bound_tail[j];
+                let finish = ends[j];
+                let next = &mut states[j];
                 while k < self.pins.len() && self.pins[k].0 <= ys[j] {
                     let (y, side, _) = self.pins[k];
                     if side != 0 {
                         forced |= 1 << usize::from(side > 0);
                     }
                     if y < ys[j] {
+                        *scan.taps.last_mut().unwrap() = y;
                         scan.taps.push(y);
+                        let at = idx[0].ys.at(y);
+                        for side in 0..2 {
+                            if idx[side].valid {
+                                required[side] |= masks[side] ^ idx[side].active(at);
+                            }
+                        }
                     }
                     k += 1;
                 }
                 if forced == 3 {
                     break;
                 }
-                scan.taps.push(ys[j]);
+                *scan.taps.last_mut().unwrap() = ys[j];
                 for (side, rs) in sides.iter().enumerate() {
-                    let prev = states[i][side].0
+                    let prev = from[side].0
                         + usize::from(j < end)
                             * (scale
                                 + if WEIGHTED {
@@ -377,27 +526,27 @@ impl Destination {
                                 } else {
                                     0
                                 });
-                    let bound = (active[i][side] ^ active[j][side]).count_ones() as usize * scale;
-                    if prev + bound >= states[j][1 - side].0
+                    let bound =
+                        ((masks[side] ^ to[side]) | required[side]).count_ones() as usize * scale;
+                    if prev + bound >= next[1 - side].0
                         || forced == (2 >> side)
-                        || prev + bound + bound_tail[j][1 - side] * scale >= limit
+                        || prev + bound + tail[1 - side] * scale >= limit
                     {
                         continue;
                     }
-                    let (cuts, slot) = idx[side].best(ends[i], ends[j], &scan, rs);
-                    if prev + cuts * scale >= states[j][1 - side].0 {
+                    let (cuts, slot) = idx[side].best(start, finish, &scan, rs);
+                    if prev + cuts * scale >= next[1 - side].0 {
                         continue;
                     }
                     let cuts = cuts * scale + if cuts > 0 { weight(&scan, rs, slot) } else { 0 };
-                    if prev + cuts < states[j][1 - side].0 {
-                        states[j][1 - side] = (prev + cuts, i, slot);
+                    if prev + cuts < next[1 - side].0 {
+                        next[1 - side] = (prev + cuts, i, slot);
                         if j == end {
                             // Keep a tie available for the preferred final side.
                             limit = limit.min(prev + cuts + usize::from(side == 0));
                         }
                     }
                 }
-                scan.taps.pop();
             }
         }
         let mut side = usize::from(states[end][1].0 < states[end][0].0);
@@ -493,13 +642,9 @@ pub(super) fn refine(
     if price == 0 {
         return;
     }
-    // The two builds use identical routing and geometry, differing only
-    // in the maximum number of full sweeps before branch refinement.
-    const SWEEPS: usize = if cfg!(feature = "fast-approvals") {
-        9
-    } else {
-        36
-    };
+    // Both native and web builds use the same budget. Refine whole
+    // junctions after placing the individual correction branches.
+    const SWEEPS: usize = 36;
     let passes = passes.min(if price == 1 { 8 } else { SWEEPS });
     let stride = rank_stride(&plan.rows, links);
     let mut rank = vec![0; d.nodes.len()];
@@ -543,6 +688,9 @@ pub(super) fn refine(
     }
     best.sort_by_key(|b| b.sign);
     add_turns(&mut order, &plan.rows, links, &rank, true);
+    for d in &mut order {
+        d.index_pairs();
+    }
     let budget = size(d, links, boxes, wires);
     let initial = price;
     let mut scratch = Sweep::default();
@@ -606,6 +754,21 @@ pub(super) fn refine(
     let mut saved = initial.saturating_sub(cost(&best));
     for d in &order {
         reduce_pairs(d, &mut best, stride, Some(&mut saved));
+    }
+    for _ in 0..2 {
+        let prior = cost(&best);
+        if prior == 0 {
+            break;
+        }
+        order.reverse();
+        slide(&order, &mut best, stride);
+        for d in &order {
+            reduce_pairs(d, &mut best, stride, None);
+        }
+        rebranch(&order, &mut best, stride);
+        if prior == cost(&best) {
+            break;
+        }
     }
     price = cost(&best);
     if price <= initial {
@@ -844,6 +1007,20 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
                     b.turn = *b.taps.iter().find(|&&y| y != target).unwrap();
                 }
             }
+            // Adding a tap can only extend the parent or add another
+            // crossing. Price each surviving branch once, before considering
+            // any parent, and reserve that lower bound while pricing a child.
+            let slots: Vec<_> = rest
+                .iter()
+                .map(|b| {
+                    let (cost, k) = b.best_slot(&sides[usize::from(b.sign > 0)]);
+                    (cost + b.spine_cost(), k)
+                })
+                .collect();
+            let minimum: usize = slots.iter().map(|p| p.0).sum();
+            if minimum > old {
+                continue;
+            }
             for sign in [-1, 1] {
                 let free = !rest
                     .iter()
@@ -860,19 +1037,14 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
                     if rest[idx].sign != -sign {
                         continue;
                     }
-                    let mut cached = vec![];
-                    let mut base = 0;
-                    for (j, b) in rest.iter().enumerate() {
-                        if j == idx || (free && j + 1 == rest.len()) {
-                            continue;
-                        }
-                        let (q, k) = b.best_slot(&sides[usize::from(b.sign > 0)]);
-                        base += q + b.spine_cost();
-                        cached.push((b.clone(), k));
-                    }
-                    if base > old {
-                        continue;
-                    }
+                    let base = minimum - slots.get(idx).map_or(0, |p| p.0);
+                    let cached: Vec<_> = rest
+                        .iter()
+                        .zip(&slots)
+                        .enumerate()
+                        .filter(|(j, _)| *j != idx)
+                        .map(|(_, (b, &(_, k)))| (b.clone(), k))
+                        .collect();
                     let mut child = Bundle {
                         target,
                         sign,
@@ -921,15 +1093,16 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
                             break;
                         }
                         let subtotal = base + usize::from(u > 0);
-                        if subtotal > old {
+                        let floor = minimum + usize::from(u > 0);
+                        if floor > old {
                             break;
                         }
                         child.taps[0] = y.min(u);
                         child.taps[1] = y.max(u);
                         child.turn = u;
-                        let (c, slot) = estimate(&child, old + 1 - subtotal);
+                        let (c, slot) = estimate(&child, old + 1 - floor);
                         let part = subtotal + c;
-                        if part > old {
+                        if floor + c > old {
                             continue;
                         }
                         parent.taps.clone_from(&rest[idx].taps);
@@ -965,6 +1138,138 @@ fn rebranch(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
             let left = sides[0].len();
             rails.retain(|b| b.target != target);
             Destination::insert(rails, left, picked);
+        }
+    }
+}
+
+// Shift a junction together with every feeder below it. None of the other
+// destinations, taps or branch connections may move during the search.
+fn slide(order: &[Destination], rails: &mut Vec<Bundle>, stride: i32) {
+    let mut scratch = Default::default();
+    for d in order {
+        let target = d.target;
+        if !rails.iter().any(|b| b.target == target && b.turn != 0) {
+            continue;
+        }
+        let (mut price, mut pairs) = pressure(stride, rails, target);
+        if price == 0 {
+            continue;
+        }
+        let mut sides: [Vec<&Bundle>; 2] = Default::default();
+        let mut local = vec![];
+        let mut busy = vec![];
+        for b in &*rails {
+            if b.turn != 0 {
+                busy.push(b.turn);
+            }
+            if b.target == target {
+                local.push(b.clone());
+            } else {
+                sides[usize::from(b.sign > 0)].push(b);
+            }
+        }
+        busy.sort_unstable();
+        busy.dedup();
+        let mut gaps = vec![-1 - target];
+        for t in &busy {
+            if (1..d.last).contains(t) {
+                gaps.extend([*t - 1, *t + 1].into_iter().filter(|u| {
+                    u % stride > 0 && (u % stride < stride / 2 || u % stride > stride / 2 + 2)
+                }));
+            }
+        }
+        for row in 0..d.last / stride {
+            gaps.push((row + 1) * stride - 1 - target / stride);
+            gaps.push(row * stride + 1 + target / stride);
+        }
+        gaps.sort_unstable();
+        gaps.dedup();
+        gaps.retain(|u| {
+            busy.binary_search(u).is_err() && (*u < target || *u > target + stride / 2)
+        });
+        let mut pts = gaps.clone();
+        pts.extend(local.iter().flat_map(|b| b.taps.iter().copied()));
+        pts.sort_unstable();
+        pts.dedup();
+        if pts[0] >= 0 {
+            pts.insert(0, -1 - target);
+        }
+        let grid = Grid::new(pts, stride);
+        let idx = indexes(&grid, &sides, &mut scratch);
+        let mut chosen = vec![];
+        for (i, b) in local.iter().enumerate() {
+            if b.turn == 0 || b.taps.contains(&target) {
+                continue;
+            }
+            let Some(j) = local
+                .iter()
+                .position(|a| a.sign != b.sign && a.taps.contains(&b.turn))
+            else {
+                continue;
+            };
+            let mut cached = vec![];
+            let mut fixed = 0;
+            for (k, a) in local.iter().enumerate() {
+                if k == i || k == j {
+                    continue;
+                }
+                let (q, p) = a.best_slot(&sides[usize::from(a.sign > 0)]);
+                fixed += q + a.spine_cost();
+                cached.push((a.clone(), p));
+            }
+            let mut left = b.clone();
+            let mut right = local[j].clone();
+            let limit = left
+                .taps
+                .iter()
+                .filter(|&&t| t % stride == stride / 2 + 1)
+                .min()
+                .copied()
+                .unwrap_or(i32::MAX);
+            let side = usize::from(left.sign > 0);
+            let mut old = left.turn;
+            fixed += right.spine_cost();
+            for &t in &gaps {
+                if t > limit || fixed + usize::from(t > 0) > price {
+                    break;
+                }
+                if right.turn == old {
+                    right.turn = t;
+                }
+                left.turn = t;
+                for a in [&mut left, &mut right] {
+                    let pos = a.taps.iter().position(|u| *u == old).unwrap();
+                    a.taps[pos] = t;
+                    a.taps.sort_unstable();
+                }
+                old = t;
+                let room = price + 1 - fixed - usize::from(t > 0);
+                let (q, k) = idx[side].pair(&left, &sides[side], room);
+                if q >= room {
+                    continue;
+                }
+                let (r, m) = idx[1 - side].pair(&right, &sides[1 - side], room - q);
+                if r + q >= room {
+                    continue;
+                }
+                let mut built = cached.clone();
+                built.push((left.clone(), k));
+                built.push((right.clone(), m));
+                consider(
+                    stride,
+                    rails,
+                    &sides,
+                    built,
+                    &mut chosen,
+                    &mut price,
+                    &mut pairs,
+                );
+            }
+        }
+        if !chosen.is_empty() {
+            let left = sides[0].len();
+            rails.retain(|b| b.target != target);
+            Destination::insert(rails, left, chosen);
         }
     }
 }
@@ -1025,6 +1330,9 @@ fn score_tree(
 // entire branch, an intermediate horizontal tap only its own feeders.
 // Each child changes sides at its own unique turn on the way to the root.
 fn traffic(rails: &[Bundle], b: &Bundle, y: i32) -> usize {
+    if b.members.len() == 1 && b.taps.len() == 2 && b.start() != b.end() {
+        return usize::from(b.start() <= y && y <= b.end());
+    }
     let root = if b.taps.contains(&b.target) {
         b.target
     } else {
@@ -1178,12 +1486,26 @@ fn reduce_pairs(
     }
     let mut buffers = Default::default();
     let idx = indexes(&d.query, &sides, &mut buffers);
-    for pair in &d.options {
-        let turn = pair[0].turn;
-        if turn != 0 && sides.iter().flatten().any(|a| a.turn == turn) {
+    let occupied: Vec<_> = sides
+        .iter()
+        .flatten()
+        .filter_map(|a| (a.turn != 0).then_some(a.turn))
+        .collect();
+    for (pair, key) in d.options.iter().zip(&d.options_at) {
+        let turn = key.turn;
+        if turn != 0 && occupied.contains(&turn) {
             continue;
         }
         let mut total = usize::from(pair[0].crosses_spine());
+        if idx[0].valid && idx[1].valid && total < limit {
+            let mut lower = total;
+            for (k, index) in idx.iter().enumerate() {
+                lower += key.bound(k, index);
+            }
+            if lower >= limit {
+                continue;
+            }
+        }
         let mut slots = [0; 2];
         for (k, b) in pair.iter().enumerate() {
             if total >= limit {
@@ -1216,6 +1538,46 @@ fn reduce_pairs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shift_shared_turn_with_both_feeders_and_preserve_forced_exits() {
+        let a = (4, 0, Exit::Left);
+        let b = (5, 1, Exit::Left);
+        let mut rails = vec![
+            Bundle {
+                target: 0,
+                turn: 290,
+                taps: vec![290, 451, 552],
+                members: vec![a, b],
+                sign: -1,
+                ..Default::default()
+            },
+            Bundle {
+                target: 0,
+                turn: 290,
+                taps: vec![0, 290],
+                sign: 1,
+                ..Default::default()
+            },
+        ];
+        let d = Destination {
+            target: 0,
+            last: 552,
+            options: vec![],
+            pins: vec![(451, -1, a), (552, -1, b)],
+            early: None,
+            query: Grid::default(),
+            options_at: vec![],
+        };
+        assert_eq!(cost(&rails), 1);
+        slide(&[d], &mut rails, 100);
+        assert_eq!(cost(&rails), 0);
+        assert!(rails[0].members == [a, b]);
+        assert_eq!(rails[0].sign, -1);
+        assert!(rails[0].turn < 0);
+        assert_eq!(rails[0].turn, rails[1].turn);
+        assert!(rails[1].taps.contains(&0));
+    }
 
     #[test]
     fn merged_taps_count_feeders_only_on_their_common_path() {
@@ -1291,6 +1653,7 @@ mod tests {
             options: vec![],
             early: None,
             query: Grid::default(),
+            options_at: Vec::new(),
         };
         assert_eq!(cost(&rails), 1);
         rebranch(&[d], &mut rails, 10);

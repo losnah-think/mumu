@@ -86,7 +86,7 @@ pub(super) fn pack_with_margin(
         y.keep(
             b.y,
             b.ry + if margin == 1 {
-                5
+                4
             } else if margin == 2 {
                 7
             } else {

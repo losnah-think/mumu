@@ -18,6 +18,7 @@ fn er_arrows_preserve_optionality_direction_and_non_identifying_relations() {
     );
     for mark in ["er-one", "er-many", "er-opt-one", "er-opt-many"] {
         assert!(out.contains(&format!("url(#flow-{mark})")), "{out}");
+        assert_eq!(out.matches(&format!(r#"id="flow-{mark}""#)).count(), 1);
     }
     assert!(out.contains("stroke-dasharray=\"7 4\""));
     let compact = svg("erDiagram\nID1||--o{ID2 : label");

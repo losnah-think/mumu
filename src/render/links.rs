@@ -47,6 +47,9 @@ pub(super) fn tree_style(node: &Node) -> String {
 
 pub(super) fn ink(node: &Node, index: usize, kind: &str) -> Ink {
     let field = |name: &str| {
+        if node.properties.is_empty() {
+            return "";
+        }
         node.properties
             .get(&format!("edge.{index}.{name}"))
             .map_or("", String::as_str)
@@ -129,7 +132,7 @@ pub(super) fn ink(node: &Node, index: usize, kind: &str) -> Ink {
     ink
 }
 
-pub(super) fn defs(defs: &mut String, body: &str) {
+pub(super) fn defs(defs: &mut String, markers: &std::collections::BTreeSet<&str>) {
     for (key, path) in [
         ("circle", r#"<circle cx="6" cy="0" r="4"/>"#),
         ("cross", r#"<path d="M1 -5L11 5M1 5L11 -5"/>"#),
@@ -144,7 +147,7 @@ pub(super) fn defs(defs: &mut String, body: &str) {
             r#"<path d="M20 -7L10 0L20 7"/><circle cx="5" cy="0" r="4"/>"#,
         ),
     ] {
-        if body.contains(&format!("url(#flow-{key})")) {
+        if markers.contains(key) {
             let tip = if key.starts_with("er-") { 20 } else { 12 };
             write!(defs,r##"<marker id="flow-{key}" markerWidth="22" markerHeight="18" refX="{tip}" refY="0" viewBox="-1 -9 22 18" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><g fill="#ffffff" stroke="#465d71" stroke-width="1.6">{path}</g></marker>"##).unwrap();
         }

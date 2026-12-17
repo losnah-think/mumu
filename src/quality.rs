@@ -470,12 +470,17 @@ fn shared_tail(a: &[Point], b: &[Point], joins: &Marks) -> usize {
             count += 1;
             continue;
         }
-        if p.0 == q.0 && q.0 == contact.0 && (p.1 - contact.1) * (q.1 - contact.1) > 0. {
-            contact = if (p.1 - contact.1).abs() < (q.1 - contact.1).abs() {
-                p
-            } else {
-                q
-            };
+        // Either leg can begin partway along the other. Both must
+        // approach the common bend from the same side on the same axis.
+        let (u, v) = if p.0 == contact.0 && q.0 == contact.0 {
+            (p.1 - contact.1, q.1 - contact.1)
+        } else if p.1 == contact.1 && q.1 == contact.1 {
+            (p.0 - contact.0, q.0 - contact.0)
+        } else {
+            break;
+        };
+        if u * v > 0. {
+            contact = if u.abs() < v.abs() { p } else { q };
             count += 1;
         }
         break;
@@ -847,4 +852,32 @@ fn composition(d: &Diagram, out: &mut Vec<Value>) -> Result<(usize, usize), Stri
         }
     }
     Ok((layout.bridges.len(), layout.joins.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_marked_common_suffix_may_share_a_horizontal_leg() {
+        let a = [(10., 0.), (10., 20.), (60., 20.), (60., 80.)];
+        let b = [(30., 50.), (30., 20.), (60., 20.), (60., 80.)];
+        let joins = Marks::from([(30, 20)]);
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            let tail = shared_tail(x, y, &joins);
+            assert_eq!(tail, 2);
+            assert!(!shared(x, y, false, tail));
+            for marks in [Marks::new(), Marks::from([(10, 20)])] {
+                assert!(shared(x, y, false, shared_tail(x, y, &marks)));
+            }
+        }
+        let other = [(90., 20.), (60., 20.), (60., 80.)];
+        assert_eq!(
+            shared_tail(&a, &other, &Marks::from([(10, 20), (90, 20)])),
+            0
+        );
+        let different = [(30., 20.), (60., 20.), (60., 100.)];
+        assert_eq!(shared_tail(&a, &different, &joins), 0);
+        assert!(shared(&a, &different, false, 0));
+    }
 }

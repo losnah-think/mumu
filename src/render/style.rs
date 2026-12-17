@@ -186,12 +186,12 @@ pub(super) fn finish(
     native: bool,
 ) -> String {
     let mut defs = String::new();
-    links::defs(&mut defs, &body);
     let markers = body
         .split("url(#flow-")
         .skip(1)
         .filter_map(|tail| tail.split_once(')').map(|(id, _)| id))
         .collect::<std::collections::BTreeSet<_>>();
+    links::defs(&mut defs, &markers);
     if markers.contains("shadow") {
         defs.push_str(r##"<filter id="flow-shadow" x="-20%" y="-20%" width="150%" height="150%"><feDropShadow dx="3" dy="3" stdDeviation="1.5" flood-color="#111827" flood-opacity="0.35"/></filter>"##);
     }

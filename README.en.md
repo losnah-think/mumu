@@ -15,8 +15,10 @@ MUMU is an open-source diagram editor and [agent skill](skills/mumu/SKILL.md). W
 Register MUMU as an MCP server for your coding agent. Each time the agent adds a step in code it updates the `.flow` file in your project folder, and the open editor redraws the changed steps. Rename a step on the canvas and the same file is saved. The agent reads that change on its next turn.
 
 ```sh
-cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu
+curl -fsSL https://github.com/losnah-think/mumu/releases/latest/download/install.sh | sh
 ```
+
+On macOS and Linux this installs to `~/.local/bin`. On Windows, download `mumu-x86_64-pc-windows-msvc.zip` from the [latest release](https://github.com/losnah-think/mumu/releases/latest) and put `mumu.exe` in a folder on your PATH. With Rust installed you can also run `cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu`.
 
 ```sh
 claude mcp add mumu -- mumu mcp
@@ -217,10 +219,10 @@ npx skills add losnah-think/mumu --skill mumu --agent codex
 npx skills add losnah-think/mumu --skill mumu --agent claude-code
 ```
 
-Both agents use the same CLI to render and validate files. With Git and Rust stable installed, run this once.
+Both agents use the same CLI to render and validate files. Install it once. For Windows or a Rust build, see [the steps above](#mcp).
 
 ```sh
-cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu
+curl -fsSL https://github.com/losnah-think/mumu/releases/latest/download/install.sh | sh
 ```
 
 Start a new session. Prefix either request with **`$mumu` in Codex** or **`/mumu` in Claude Code**.

@@ -7,11 +7,13 @@
 
 ## 연결하기
 
-CLI를 한 번 설치합니다.
+CLI를 한 번 설치합니다. macOS·Linux는 `~/.local/bin`에 설치합니다.
 
 ```sh
-cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu
+curl -fsSL https://github.com/losnah-think/mumu/releases/latest/download/install.sh | sh
 ```
+
+Windows는 [최신 릴리스](https://github.com/losnah-think/mumu/releases/latest)에서 `mumu-x86_64-pc-windows-msvc.zip`을 받아 `mumu.exe`를 PATH 폴더에 넣습니다. Rust가 있으면 `cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu`로 설치해도 됩니다.
 
 프로젝트 폴더에서 사용하는 에이전트에 등록합니다.
 

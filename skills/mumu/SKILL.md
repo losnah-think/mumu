@@ -16,7 +16,7 @@ license: MIT
 
 ## 다이어그램 도구 연결
 
-`mumu --help`에서 `render`, `inspect`, `audit` 명령을 확인한다. 이 저장소를 복제했다면 루트에서 `cargo build --locked` 후 `target/debug/mumu`를 써도 된다. 스킬만 설치한 환경에서 CLI가 필요하면 Rust stable의 `cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu`로 설치할 수 있다. 동명의 다른 실행 파일을 덮어쓰지 않는다. 설치할 수 없으면 원본 문법은 작성하되 실행하지 못한 검사를 밝힌다.
+`mumu --help`에서 `render`, `inspect`, `audit` 명령을 확인한다. 이 저장소를 복제했다면 루트에서 `cargo build --locked` 후 `target/debug/mumu`를 써도 된다. 스킬만 설치한 환경에서 CLI가 필요하면 macOS·Linux는 `curl -fsSL https://github.com/losnah-think/mumu/releases/latest/download/install.sh | sh`로 `~/.local/bin`에, Rust가 있으면 `cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu`로 설치할 수 있다. 동명의 다른 실행 파일을 덮어쓰지 않는다. 설치할 수 없으면 원본 문법은 작성하되 실행하지 못한 검사를 밝힌다.
 
 ## 코드와 함께 그리기
 

@@ -15,8 +15,10 @@ MUMU는 업무 절차를 그리는 오픈소스 편집기이자 [에이전트 �
 코딩 에이전트에 MUMU를 MCP 서버로 등록하세요. 에이전트가 코드에 단계를 넣을 때마다 프로젝트 폴더의 `.flow` 파일을 고치고, 열어 둔 편집기가 바뀐 단계를 바로 다시 그립니다. 편집기에서 단계 이름을 고치면 같은 파일에 저장되고, 에이전트는 다음 작업에서 그 변경을 읽습니다.
 
 ```sh
-cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu
+curl -fsSL https://github.com/losnah-think/mumu/releases/latest/download/install.sh | sh
 ```
+
+macOS·Linux는 `~/.local/bin`에 설치합니다. Windows는 [최신 릴리스](https://github.com/losnah-think/mumu/releases/latest)에서 `mumu-x86_64-pc-windows-msvc.zip`을 받아 `mumu.exe`를 PATH 폴더에 넣으세요. Rust가 있으면 `cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu`로 설치해도 됩니다.
 
 ```sh
 claude mcp add mumu -- mumu mcp
@@ -235,10 +237,10 @@ npx skills add losnah-think/mumu --skill mumu --agent codex
 npx skills add losnah-think/mumu --skill mumu --agent claude-code
 ```
 
-두 에이전트 모두 렌더링과 검증에 같은 CLI를 사용합니다. Git과 Rust stable을 준비하고 한 번만 설치하세요.
+두 에이전트 모두 렌더링과 검증에 같은 CLI를 사용합니다. 한 번만 설치하세요. Windows와 Rust 설치 방법은 [위 안내](#mcp)와 같습니다.
 
 ```sh
-cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu
+curl -fsSL https://github.com/losnah-think/mumu/releases/latest/download/install.sh | sh
 ```
 
 새 대화를 열고 **Codex에서는 `$mumu`**, **Claude Code에서는 `/mumu`** 뒤에 다음 요청을 붙여 보세요.

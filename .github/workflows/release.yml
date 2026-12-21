@@ -1,0 +1,46 @@
+name: Release binaries
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: bash
+        run: |
+          if [[ "$TARGET" == *musl ]]; then sudo apt-get update -q && sudo apt-get install -yq musl-tools; fi
+          rustup target add "$TARGET"
+          cargo build --release --locked --bin mumu --target "$TARGET"
+      - name: Package and upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cd "target/$TARGET/release"
+          if [[ "$TARGET" == *windows* ]]; then
+            asset="mumu-$TARGET.zip"; 7z a -tzip "$asset" mumu.exe >/dev/null
+          else
+            asset="mumu-$TARGET.tar.gz"; tar -czf "$asset" mumu
+          fi
+          if command -v sha256sum >/dev/null; then sha256sum "$asset"; else shasum -a 256 "$asset"; fi > "$asset.sha256"
+          gh release upload "$TAG" "$asset" "$asset.sha256" --clobber -R "$GITHUB_REPOSITORY"

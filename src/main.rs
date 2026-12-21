@@ -6,6 +6,7 @@ use std::{
     io::{Read, Write},
 };
 
+mod mcp;
 mod studio;
 
 const HELP: &str = "MUMU
@@ -33,6 +34,7 @@ const HELP: &str = "MUMU
   mumu viewer <파일.flow> [-o 탐색.html]
   mumu audit <파일.flow|n8n.json> [standard|showcase] [-o 품질.json]
   mumu report <파일.flow> [-o 보고서.html]
+  mumu mcp [폴더] [--port 포트] [--editor 편집기 주소]
 기본 출력은 표준 출력입니다. -o는 새 파일만 만듭니다.";
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -138,6 +140,9 @@ fn report(d: &flow_intelligence::Diagram) -> String {
 fn run() -> Result<()> {
     let argv: Vec<_> = env::args().skip(1).collect();
     let mut args: Vec<_> = argv.iter().map(String::as_str).collect();
+    if let ["mcp", rest @ ..] = args.as_slice() {
+        return mcp::run(rest);
+    }
     let output = if let [.., "-o", path] = args.as_slice() {
         let path = *path;
         args.truncate(args.len() - 2);

@@ -1,0 +1,57 @@
+.live { display: flex; align-items: center; gap: var(--dx-space-2); min-width: 0; flex: 0 1 auto }
+.live-state { display: inline-flex; align-items: center; gap: var(--dx-space-1); flex: 0 1 auto; min-width: 0; font: var(--dx-caption); color: var(--dx-muted) }
+.live-state > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px }
+.live-state small { white-space: nowrap; padding-left: var(--dx-space-2); border-left: 1px solid var(--dx-line); margin-left: var(--dx-space-1) }
+.live-state .lucide { width: 15px; height: 15px }
+.live-online .live-state > .lucide { color: var(--dx-good) }
+.live-offline .live-state, .live-denied .live-state, .live-notoken .live-state, .live-badport .live-state { color: var(--dx-danger) }
+.live .secondary { flex: 0 1 auto; min-width: 0; max-width: 220px; padding-inline: var(--dx-space-3); font: var(--dx-caption); font-weight: 600 }
+.live .secondary span { overflow: hidden; text-overflow: ellipsis }
+.live-file { flex: 0 1 200px; min-width: 96px }
+.live-file > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+.live-file select { min-height: 40px; padding-block: 0; font: var(--dx-caption) }
+.live-conflict {
+  position: fixed;
+  z-index: 6;
+  top: 72px;
+  right: var(--dx-space-6);
+  width: min(420px, calc(100vw - 2 * var(--dx-space-4)));
+  padding: var(--dx-space-4);
+  display: grid;
+  gap: var(--dx-space-3);
+  background: var(--dx-paper);
+  border: 1px solid var(--dx-warning);
+  border-radius: var(--dx-radius-lg);
+  box-shadow: var(--shadow);
+  font: var(--dx-caption);
+  color: var(--dx-ink);
+}
+.live-conflict .row { justify-content: flex-end }
+.live-empty { flex: 1; display: grid; place-items: center; padding: var(--dx-space-6); background: var(--dx-surface) }
+.live-empty section { display: grid; justify-items: center; gap: var(--dx-space-3); max-width: 480px; text-align: center; color: var(--dx-muted) }
+.live-empty h2 { font: var(--dx-heading); color: var(--dx-ink) }
+.live-empty .lucide { width: 28px; height: 28px; color: var(--dx-primary) }
+.live-empty .secondary .lucide { width: 17px; height: 17px }
+
+.drawing g[data-id].live-changed > title + :is(rect, path, polygon, ellipse) { stroke: var(--dx-primary); stroke-width: 3.5; animation: live-drawn 700ms var(--dx-ease) }
+@keyframes live-drawn { from { stroke-width: 9; stroke-opacity: .25 } }
+
+/* Below this width the title, connection and file tools do not fit on one header row. */
+@media (max-width: 1279px) {
+  header:has(.live) { flex-wrap: wrap; row-gap: 0 }
+  .live { order: 3; flex: 1 0 100%; padding-bottom: var(--dx-space-2) }
+  .live-state { flex: 1 1 0 }
+  .live-state > span { max-width: none }
+  .live-file { flex: 0 1 240px }
+  .live-conflict { top: 112px }
+}
+@media (max-width: 740px) {
+  .live { flex-wrap: wrap }
+  .live-state { flex: 1 1 100% }
+  .live-file { flex: 1 1 140px }
+  .live .secondary { max-width: 100% }
+  .live-conflict { top: auto; bottom: var(--dx-space-12); right: var(--dx-space-4) }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawing g[data-id].live-changed > title + :is(rect, path, polygon, ellipse) { animation: none }
+}

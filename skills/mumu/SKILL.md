@@ -1,6 +1,6 @@
 ---
 name: mumu
-description: Create and verify local diagrams with MUMU. Use for .flow files, Korean workflow diagrams, Mermaid or PlantUML editing, and SVG or draw.io conversion. 한국어 업무 절차를 그림으로 옮기고 분기, 종료 조건, 원문 변경을 검증할 때 사용한다.
+description: Create and verify local diagrams with MUMU. Use for .flow files, Korean workflow diagrams, Mermaid or PlantUML editing, and SVG or draw.io conversion. 한국어 업무 절차를 그림으로 옮기고 분기, 종료 조건, 원문 변경을 검증할 때 사용한다. Also use to keep a .flow diagram in step with code through the MUMU MCP tools.
 license: MIT
 ---
 
@@ -17,6 +17,16 @@ license: MIT
 ## 다이어그램 도구 연결
 
 `mumu --help`에서 `render`, `inspect`, `audit` 명령을 확인한다. 이 저장소를 복제했다면 루트에서 `cargo build --locked` 후 `target/debug/mumu`를 써도 된다. 스킬만 설치한 환경에서 CLI가 필요하면 Rust stable의 `cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu`로 설치할 수 있다. 동명의 다른 실행 파일을 덮어쓰지 않는다. 설치할 수 없으면 원본 문법은 작성하되 실행하지 못한 검사를 밝힌다.
+
+## 코드와 함께 그리기
+
+MUMU MCP 도구(`get_canvas`, `read_flow`, `audit_flow`, `write_flow`, `open_canvas`)가 있으면 흐름을 구현하는 동안 그림을 함께 갱신한다. 사용자는 열어 둔 편집기에서 바뀌는 단계를 바로 본다. 도구가 없으면 `claude mcp add mumu -- mumu mcp` 또는 `codex mcp add mumu -- mumu mcp` 등록을 안내하고 아래 CLI 절차로 진행한다. [연결 문서](https://github.com/losnah-think/mumu/blob/main/docs/mcp.md)
+
+1. 작업을 시작할 때 `get_canvas`로 파일 목록, 사용자가 보고 있는 파일과 선택한 단계를 확인한다. `connected`가 거짓이면 `open_canvas`를 한 번 호출한다.
+2. 이미 있는 파일은 `read_flow`로 읽는다. `changes`는 사용자가 캔버스에서 고친 내용이므로 요구 사항으로 보고 코드에 반영한다.
+3. 코드에 단계나 분기를 넣거나 바꿀 때마다 `write_flow`로 같은 파일을 저장한다. 구현이 끝난 뒤 한꺼번에 쓰지 않는다. 변경 비교가 이어지도록 단계 ID를 유지한다.
+4. `write_flow`가 저장을 거절하면 이유를 따른다. 문법 오류는 알려 준 행을 고치고, 읽지 않은 변경이 있으면 `read_flow`부터 다시 한다.
+5. 마무리할 때 `warnings`와 `audit_flow` 결과를 확인하고 남은 항목을 알린다.
 
 ## 업무 절차를 그리기
 

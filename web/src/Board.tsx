@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FocusEvent, KeyboardEvent, PointerEvent } from 'react'
 import {
   CircleAlert, Frame, Maximize2, Minimize2, Minus, MoveHorizontal, Plus, Route, Scan, SquarePen, X,
@@ -7,6 +7,7 @@ import { autoLayout, constrain, formats, isExternal, kinds, labelFields, moveNod
 import type { Preview } from './flow'
 import {ShapeTargets, ShapePanel} from './ShapeEditor'
 import { SourceDiagram, SourcePanel } from './SourceDiagram'
+import type { Selection } from './live.ts'
 
 type Props = {
   flow: string
@@ -20,6 +21,8 @@ type Props = {
   applyLabel: (id: string, label: string) => void
   jump: (line: number) => void
   notify: (message: string) => void
+  highlight?: string[]
+  onSelect?: (selection: Selection) => void
 }
 
 type Wire = { paths: SVGPathElement[]; nodes: SVGGElement[]; bridges: SVGGElement[]; label: string }
@@ -75,7 +78,7 @@ function NodeColors({ palette, getGroup }: { palette: string; getGroup: () => El
   </details>
 }
 
-export default function Board({ flow, result, lines, valid, optimizing, expanded, expand, edit, jump, notify, applyLabel }: Props) {
+export default function Board({ flow, result, lines, valid, optimizing, expanded, expand, edit, jump, notify, applyLabel, highlight, onSelect }: Props) {
   const { svg } = result
   const canvas = useRef<HTMLDivElement>(null)
   const keyboardNode = useRef<string | undefined>(undefined)
@@ -111,6 +114,20 @@ export default function Board({ flow, result, lines, valid, optimizing, expanded
   const limits = timed ? '시간 축에 맞춰 배치됩니다. 시각은 문법에서 수정하세요.' : sequence ? '좌우 80px 이내 · 가로 이동만 가능' : '좌우 80px, 상하 50px 이내 · 그룹 경계 유지'
   const controls = useMemo(() => valid && !external && node ? labelFields(flow, result, node) : [], [flow, result, node, external, valid])
   const [problem, setProblem] = useState('')
+  const field = overlay && !picking ? overlay.edits.find(item => item.id === selected) : undefined
+  const picked = node ?? field
+  const selection: Selection = picked ? { id: picked.id, label: picked.label, line: picked.line } : null
+
+  useEffect(() => {
+    onSelect?.(selection)
+  }, [selection?.id, selection?.label, selection?.line])
+
+  useLayoutEffect(() => {
+    if (!highlight?.length || overlay || optimizing) return
+    const items = Array.from(canvas.current!.querySelectorAll<SVGGElement>('g[data-id]')).filter(item => highlight.includes(item.dataset.id!))
+    for (const item of items) item.classList.add('live-changed')
+    return () => items.forEach(item => item.classList.remove('live-changed'))
+  }, [highlight])
 
   useLayoutEffect(() => {
     drag.current = null

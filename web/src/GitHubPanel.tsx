@@ -89,7 +89,7 @@ export default function GitHubPanel({session, update, flow, ext, title, project,
       <small>인증 코드는 로그인 함수에서 교환하고, 접근 토큰은 이 탭의 메모리에만 둡니다. 새로고침하면 다시 로그인해야 합니다.</small>
       {location.origin==='https://losnah-think.github.io'
         ? <button className="primary" disabled={pending} onClick={()=>void run('로그인 대기 중',connect)}><LogIn/>GitHub 로그인</button>
-        : <a href="https://losnah-think.github.io/mumu/" target="_blank" rel="noopener noreferrer">GitHub 로그인은 공식 편집기에서 이용하세요 ↗</a>}
+        : <a href="https://losnah-think.github.io/mumu/?edit" target="_blank" rel="noopener noreferrer">GitHub 로그인은 공식 편집기에서 이용하세요 ↗</a>}
     </> : <>
       <div className="row">
         <strong>@{session.login}</strong>

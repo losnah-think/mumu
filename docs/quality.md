@@ -27,7 +27,7 @@ cargo run --locked -- audit examples/easy/lifecycle.flow showcase -o lifecycle-q
 
 ## n8n 파일에서 분기 확인하기
 
-[예제 JSON](../examples/advanced/output-ports.json)을 내려받고 [MUMU](https://losnah-think.github.io/mumu/)에서 **열기**로 선택하세요. 이 예제는 연결 확인용으로 축약한 파일입니다. MUMU는 워크플로를 실행하지 않습니다.
+[예제 JSON](../examples/advanced/output-ports.json)을 내려받고 [MUMU](https://losnah-think.github.io/mumu/?edit)에서 **열기**로 선택하세요. 이 예제는 연결 확인용으로 축약한 파일입니다. MUMU는 워크플로를 실행하지 않습니다.
 
 1. `02 if`에서 `true` 선 두 개가 각각 메일 발송과 시트 기록으로 이어집니다. `false`에는 도착지가 없습니다. 마름모의 `T ×2 · F ×0`은 이 두 출력에 연결된 단계 수입니다.
 2. `05 switch`에서 **연결 출력 1개**를 확인하세요. 파일에서 실제 연결이 있는 출력만 셉니다. 설정된 규칙의 수와 다를 수 있습니다.

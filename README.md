@@ -2,9 +2,37 @@
 
 # MUMU
 
-**[다단계 구매 결재 열기](https://losnah-think.github.io/mumu/?example=procurement)** · [주문 흐름도](https://losnah-think.github.io/mumu/?example=rules) · [60초 영상 보기](https://losnah-think.github.io/mumu/demo/) · [English guide](README.en.md) · [AI로 그리기](#model-api) · [GitHub 저장](#github-save) · [Codex와 Claude Code](#agent-skill) · [CLI로 재현하기](#cli) · [다이어그램 17종](docs/language.md)
+**[다단계 구매 결재 열기](https://losnah-think.github.io/mumu/?example=procurement)** · [주문 흐름도](https://losnah-think.github.io/mumu/?example=rules) · [60초 영상 보기](https://losnah-think.github.io/mumu/demo/) · [English guide](README.en.md) · [에이전트와 함께 그리기](#mcp) · [AI로 그리기](#model-api) · [GitHub 저장](#github-save) · [Codex와 Claude Code](#agent-skill) · [CLI로 재현하기](#cli) · [다이어그램 17종](docs/language.md)
 
 MUMU는 업무 절차를 그리는 오픈소스 편집기이자 [에이전트 스킬](skills/mumu/SKILL.md)입니다. 절차를 한 줄씩 적으면 그림이 바뀌고, 그림에서 단계 이름을 바꾸면 원문도 바뀝니다. 브라우저와 CLI가 같은 Rust 엔진으로 분기와 종료 경로를 검사합니다.
+
+<a id="mcp"></a>
+
+## 코드를 짜는 동안 흐름이 그려집니다
+
+[![에이전트가 write_flow로 저장한 주문 처리 흐름도와 Flow 원문](web/public/og.png)](https://losnah-think.github.io/mumu/)
+
+코딩 에이전트에 MUMU를 MCP 서버로 등록하세요. 에이전트가 코드에 단계를 넣을 때마다 프로젝트 폴더의 `.flow` 파일을 고치고, 열어 둔 편집기가 바뀐 단계를 바로 다시 그립니다. 편집기에서 단계 이름을 고치면 같은 파일에 저장되고, 에이전트는 다음 작업에서 그 변경을 읽습니다.
+
+```sh
+cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu
+```
+
+```sh
+claude mcp add mumu -- mumu mcp
+```
+
+```sh
+codex mcp add mumu -- mumu mcp
+```
+
+등록한 뒤 에이전트에 이렇게 요청해 보세요.
+
+> 결제 흐름을 구현하면서 MUMU에 그려 줘.
+
+- 에이전트가 `open_canvas`를 호출하면 기본 브라우저에 편집기가 열립니다. 문서는 MUMU 서버로 전송되지 않고, 편집기는 이 기기의 `127.0.0.1` 주소로만 연결합니다.
+- 연결된 편집기에서 고친 내용은 문법이 올바를 때 작업 폴더의 파일에 바로 저장됩니다. 에이전트는 그 변경을 `read_flow`로 읽기 전에는 파일을 덮어쓸 수 없습니다.
+- 에이전트가 쓰는 도구는 `get_canvas`, `read_flow`, `audit_flow`, `write_flow`, `open_canvas` 다섯 개입니다. 도구 규격과 보안 규칙은 [MCP 연결 문서](docs/mcp.md)에 있습니다.
 
 ## 처음에는 한 줄에 업무 하나만 쓰세요
 
@@ -30,7 +58,7 @@ mumu render purchase.flow -o purchase.svg
 
 ## n8n에서 내보낸 JSON을 바로 열기
 
-[편집기](https://losnah-think.github.io/mumu/)에서 **열기**를 누르고 [예제 JSON](examples/advanced/output-ports.json)을 선택하세요. `02 if`의 `T ×2 · F ×0`은 참일 때 두 업무가 실행되고 거짓일 때 연결된 업무가 없다는 뜻입니다. **품질 검사 → 분기별 연결 확인**에서 출력별 목적지를 볼 수 있습니다.
+[편집기](https://losnah-think.github.io/mumu/?edit)에서 **열기**를 누르고 [예제 JSON](examples/advanced/output-ports.json)을 선택하세요. `02 if`의 `T ×2 · F ×0`은 참일 때 두 업무가 실행되고 거짓일 때 연결된 업무가 없다는 뜻입니다. **품질 검사 → 분기별 연결 확인**에서 출력별 목적지를 볼 수 있습니다.
 
 ```sh
 mumu audit examples/advanced/output-ports.json showcase
@@ -137,7 +165,7 @@ flow 구매 승인:
 
 ## AI로 흐름도 초안 만들기
 
-[편집기](https://losnah-think.github.io/mumu/)에서 **AI로 그리기 → 로컬**을 선택하세요. 브라우저가 이 기기의 OpenAI 호환 API에 직접 연결합니다. 기본 편집과 렌더링에는 모델이나 API 키가 필요하지 않습니다.
+[편집기](https://losnah-think.github.io/mumu/?edit)에서 **AI로 그리기 → 로컬**을 선택하세요. 브라우저가 이 기기의 OpenAI 호환 API에 직접 연결합니다. 기본 편집과 렌더링에는 모델이나 API 키가 필요하지 않습니다.
 
 **[로컬 모델이 생성한 주문 예제 열기](https://losnah-think.github.io/mumu/?example=local-order)** · [Flow 원문](examples/commerce/local-order.flow)
 
@@ -180,12 +208,12 @@ bash scripts/mumu-local.command
 
 ## GitHub에서 열고 저장하기
 
-1. [공식 편집기](https://losnah-think.github.io/mumu/) 상단에서 **GitHub → GitHub 로그인**을 누르고 팝업에서 승인하세요. 로컬 빌드에서는 **내보내기**로 기기에 저장할 수 있습니다.
+1. [공식 편집기](https://losnah-think.github.io/mumu/?edit) 상단에서 **GitHub → GitHub 로그인**을 누르고 팝업에서 승인하세요. 로컬 빌드에서는 **내보내기**로 기기에 저장할 수 있습니다.
 2. **앱 설치 · 저장소 선택**에서 [MUMU Diagram](https://github.com/apps/mumu-diagram)의 **Only select repositories**를 선택하세요. 앱에는 지정한 저장소의 콘텐츠 읽기·쓰기와 메타데이터 읽기 권한이 필요합니다. 편집기로 돌아와 **저장소 새로고침**을 누르세요.
 3. 저장소와 파일 경로를 지정하세요. **현재 페이지**는 주석이 포함된 문법 파일(`diagrams/checkout.flow` 등, 최대 256 KiB), **전체 프로젝트**는 원본·전체 페이지·근거 행이 포함된 `.flowproj`(최대 1 MiB)입니다.
 4. **GitHub에 저장**을 누르고 공개 범위, 기본 브랜치와 경로를 확인한 뒤 승인하면 커밋됩니다. 공개 저장소에서는 파일과 변경 이력을 누구나 볼 수 있습니다. 기존 파일은 먼저 같은 경로에서 **열기**로 불러오세요. 이후 GitHub 쪽 파일이 바뀌면 덮어쓰기를 중단합니다.
 
-**자동 저장은 없습니다.** MUMU 서버에는 문서와 모델 키를 저장하지 않습니다. 서울 리전의 [로그인 함수](auth/api/exchange.mjs)는 일회용 인증 코드와 PKCE 검증값으로 토큰을 교환해 브라우저에 전달하고 보관하지 않습니다. 문서와 모델 키는 이 함수를 거치지 않습니다. 파일은 브라우저가 [GitHub API와 직접 교환](web/src/github.ts)합니다. 접근 토큰은 이 탭의 메모리에만 유지됩니다. **연결 해제**나 새로고침으로 탭의 연결을 끝낼 수 있으며, [앱 권한은 GitHub에서 관리](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps)하세요.
+**GitHub에는 자동으로 저장하지 않습니다.** MUMU 서버에는 문서와 모델 키를 저장하지 않습니다. 서울 리전의 [로그인 함수](auth/api/exchange.mjs)는 일회용 인증 코드와 PKCE 검증값으로 토큰을 교환해 브라우저에 전달하고 보관하지 않습니다. 문서와 모델 키는 이 함수를 거치지 않습니다. 파일은 브라우저가 [GitHub API와 직접 교환](web/src/github.ts)합니다. 접근 토큰은 이 탭의 메모리에만 유지됩니다. **연결 해제**나 새로고침으로 탭의 연결을 끝낼 수 있으며, [앱 권한은 GitHub에서 관리](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps)하세요.
 
 <a id="agent-skill"></a>
 <a id="codex"></a>
@@ -247,12 +275,13 @@ mumu pages system.drawio
 - `mumu pages`로 네 페이지가 있는지 확인하세요. `mumu from-drawio system.drawio 2 -o restored.flow`로 두 번째 페이지의 주문 순서도를 다시 꺼낼 수 있습니다.
 - 한 장만 내보낼 때는 `mumu drawio rules.flow -o rules.drawio`, 오프라인에서 탐색할 때는 `mumu viewer rules.flow -o rules.html`을 사용하세요.
 - `-o`는 새 파일만 만듭니다. 같은 이름의 파일이 있으면 출력 이름을 바꾸세요. 전체 명령은 `mumu --help`로 확인하세요.
+- `mumu mcp [폴더]`는 에이전트가 실행하는 MCP 서버입니다. [에이전트와 함께 그리기](#mcp)를 참고하세요.
 
 <a id="web"></a>
 
 ## 웹 편집기 실행
 
-[GitHub Pages에서 열기](https://losnah-think.github.io/mumu/)를 누르면 설치나 로그인 없이 구매 승인 예제로 시작합니다. 직접 빌드할 때는 아래 순서를 따르세요.
+[GitHub Pages에서 열기](https://losnah-think.github.io/mumu/?edit)를 누르면 설치나 로그인 없이 예제로 시작합니다. 주소에 `?edit`나 `?example=`이 없으면 소개 페이지가 열립니다. 직접 빌드할 때는 아래 순서를 따르세요.
 
 복제한 저장소에서 rustup과 Node.js 24를 사용합니다. 웹만 쓴다면 위의 CLI 설치는 생략해도 됩니다.
 
@@ -264,9 +293,9 @@ sh scripts/build-web.sh
 (cd web && ./node_modules/.bin/vite preview --host 127.0.0.1 --port 4310 --strictPort)
 ```
 
-[로컬 편집기 열기](http://127.0.0.1:4310/) → **승인 여부** 선택 → 노드 이름 변경 → **적용** 순서로 왼쪽 원문이 바뀌는지 확인하세요. 렌더링은 브라우저에서 WebAssembly로 처리합니다. 로컬 모델 연동은 [AI로 그리기](#model-api)를 참고하세요.
+[로컬 편집기 열기](http://127.0.0.1:4310/?edit) → **승인 여부** 선택 → 노드 이름 변경 → **적용** 순서로 왼쪽 원문이 바뀌는지 확인하세요. 렌더링은 브라우저에서 WebAssembly로 처리합니다. 로컬 모델 연동은 [AI로 그리기](#model-api)를 참고하세요.
 
-- 작업을 이어가려면 **내보내기**에서 현재 페이지를 문법 파일로, 전체 페이지와 원본을 프로젝트(`.flowproj`)로 저장하세요. 자동 저장은 지원하지 않습니다.
+- 작업을 이어가려면 **내보내기**에서 현재 페이지를 문법 파일로, 전체 페이지와 원본을 프로젝트(`.flowproj`)로 저장하세요. 자동 저장은 [에이전트와 연결](#mcp)했을 때만 작업 폴더의 파일에 적용됩니다.
 - Mermaid와 PlantUML은 일부 문법과 배치가 원본과 다를 수 있습니다. draw.io로 변환할 때도 도형과 서식이 달라질 수 있어 원본을 함께 보관하세요. [파일 교환 안내](skills/mumu/references/exchange.md)
 - 프로젝트, 편집용 파일과 HTML에는 원문과 속성이 포함될 수 있습니다. 공유 전에 내용을 확인하세요.
 

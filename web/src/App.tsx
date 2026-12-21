@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createRoot } from 'react-dom/client'
 import {
   PanelsTopLeft, Files, Presentation, Plus, Copy, Trash2, BookOpen, Braces, Monitor, Check, ChevronDown, CircleAlert, CircleCheck, FileJson, Workflow,
   Download, FileCode2, FileImage, FolderOpen, GitCompareArrows,
@@ -23,6 +22,7 @@ import type { Audit, Profile } from './Tools'
 import { SourceRange } from './SourceDiagram'
 import { Editor } from './Editor'
 import { initialFlow, starters } from './examples'
+import { LiveEmpty, LiveStatus, useLive } from './Live.tsx'
 import './style.css'
 
 type Panel = 'workbench' | 'reader' | 'compare' | 'syntax' | 'help' | 'pages' | 'quality' | 'ai' | 'github' | null
@@ -32,7 +32,7 @@ type Frame = { flow: string; data: Preview }
 const guide = new URLSearchParams(location.search).get('guide')
 const startGuide = guide === 'formula' || guide === 'js' ? guide : undefined
 
-function App() {
+export default function App() {
   const [flow, setFlow] = useState(initialFlow)
   const latest = useRef(flow)
   const [book, setBook] = useState<{ pages: Page[]; index: number; changed: boolean }>()
@@ -60,13 +60,27 @@ function App() {
   const applied = useRef<Frame | null>(null)
   const format = useMemo(() => formatOf(flow), [flow])
   const ext = sourceExtension(format, fileName)
-  const dirty = saved !== flow || !!book?.changed
   const result = final?.flow === flow ? final.data : undefined
   const ready = !pending && !error && !!result
+  const live = useLive({
+    flow, ready, error: !!error, result, notify, confirm: confirmReplace,
+    open: (value, name) => replace(value, [], name, false, true),
+    update: (value, compare) => {
+      setSaved(value)
+      setPrevious(compare ? { flow: latest.current, name: '에이전트 변경 전' } : undefined)
+      showChanges(compare)
+      if (!compare) setFinal(undefined)
+      edit(value)
+    },
+  })
+  // A live file counts as saved once the workspace file holds it.
+  const dirty = live.attached ? live.unsaved : saved !== flow || !!book?.changed
   // A provisional layout belongs only on the canvas. Exports and edits always use the validated result.
   const optimizing = pending && !previous && first?.flow === flow
   const drawing = optimizing ? first.data : final?.data
   const title = (result && (isExternal(result) ? result.title : result.diagram.title)) || fileName || '새 다이어그램'
+  // Before the first workspace file opens, the starter example behind the empty state is not the user's document.
+  const heading = live.blank ? live.workspace || '작업 폴더' : title
   const current = book?.index ?? 0
   const draft: Page = { ...book?.pages[current], name: book?.pages[current].name ?? title, flow, warnings: book?.pages[current].warnings ?? [], lines: source }
   const pages = book ? book.pages.map((p, i) => i === current ? draft : p) : [draft]
@@ -178,7 +192,8 @@ function App() {
     return !dirty || window.confirm(book ? '전체 페이지를 저장했는지 확인하세요. 지금 문서를 닫을까요?' : '저장하지 않은 변경 사항이 있습니다. 지금 작업을 닫을까요?')
   }
 
-  function replace(value: string, lines: string[] = [], name = '', sameProject = false) {
+  function replace(value: string, lines: string[] = [], name = '', sameProject = false, fromLive = false) {
+    if (!fromLive) live.pause()
     setGithub(g => g?.last && !(sameProject && /\.flowproj$/i.test(g.last.path)) ? {...g, last:undefined} : g)
     edit(value)
     setBook(undefined)
@@ -430,7 +445,8 @@ function App() {
       <a href="https://github.com/losnah-think/mumu" target="_blank" rel="noopener noreferrer" title="MUMU · GitHub">
         <img className="brand" src={import.meta.env.BASE_URL + 'mumu.svg'} width="124" height="30" alt="MUMU · GitHub" />
       </a>
-      <div className="document"><span>/</span><h1 title={title}>{title}</h1>{dirty && <i title="저장되지 않은 변경 사항" />}</div>
+      <div className="document"><span>/</span><h1 title={heading}>{heading}</h1>{dirty && <i title="저장되지 않은 변경 사항" />}</div>
+      <LiveStatus live={live} error={!!error} />
       <nav aria-label="파일 도구">
         <input ref={upload} type="file" multiple hidden accept={acceptedFiles + ',.drawio,.drawio.svg,.svg,.xml,.json,.txt,.md,.flowproj'} onChange={event => {
           const list = Array.from(event.currentTarget.files??[])
@@ -472,7 +488,7 @@ function App() {
         </details>
       </nav>
     </header>
-    <main className={expanded ? 'workspace expanded' : 'workspace'} inert={busy} aria-busy={busy}>
+    {live.blank ? <LiveEmpty live={live} /> : <main className={expanded ? 'workspace expanded' : 'workspace'} inert={busy} aria-busy={busy}>
       <section className="sidebar" aria-label="편집 도구" hidden={expanded}>
         <div className="tabs">
           <strong className="editor-title"><Braces />문법 편집</strong>
@@ -547,9 +563,10 @@ function App() {
             initial={error.line} apply={applyLabel} jump={jump} />
         </aside>
       </section> : drawing ? <Board key={epoch} flow={flow} lines={source} result={drawing} optimizing={optimizing} valid={ready} notify={notify} applyLabel={applyLabel}
-        expanded={expanded} expand={() => expand(!expanded)} edit={edit} jump={jump} /> :
+        expanded={expanded} expand={() => expand(!expanded)} edit={edit} jump={jump}
+        highlight={live.highlight} onSelect={live.active ? live.view : undefined} /> :
         <section className="board empty" role="status">{error ? '문법과 렌더링 환경을 확인해 주세요.' : formats[format] + ' 미리보기를 준비하고 있습니다.'}</section>}
-    </main>
+    </main>}
     <footer>
       <span><Monitor /><span>브라우저에서 실행 중</span></span>
       <span>{format !== 'flow' ? formats[format] + ' · 원문 편집으로 문구 수정' : structured ? '필드 편집 · 연결 참조 동시 변경 · 자동 배치' : source.length ? '원문 ' + source.length + '행 · 노드를 선택해 근거 확인' : '노드 선택으로 이름 수정 · 끌어서 위치 조정'}</span>
@@ -635,5 +652,3 @@ function App() {
     {!panel && message && <div role="status" className="toast">{message}<button className="icon" aria-label="알림 닫기" onClick={() => notify('')}><X /></button></div>}
   </>
 }
-
-createRoot(document.getElementById('root')!).render(<App />)

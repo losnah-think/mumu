@@ -2,13 +2,39 @@
 
 # MUMU
 
-**[Open the procurement workflow](https://losnah-think.github.io/mumu/?example=procurement)** · [Checkout flowchart](https://losnah-think.github.io/mumu/?example=rules) · [Watch the 60-second demo](https://losnah-think.github.io/mumu/demo/) · [한국어](README.md) · [Model APIs](#model-api) · [GitHub saves](#github-save) · [Codex and Claude Code](#agent-skill) · [Replay the CLI commands](#cli) · [17 diagram types](docs/language.md)
+**[Open the procurement workflow](https://losnah-think.github.io/mumu/?example=procurement)** · [Checkout flowchart](https://losnah-think.github.io/mumu/?example=rules) · [Watch the 60-second demo](https://losnah-think.github.io/mumu/demo/) · [한국어](README.md) · [Draw with your agent](#mcp) · [Model APIs](#model-api) · [GitHub saves](#github-save) · [Codex and Claude Code](#agent-skill) · [Replay the CLI commands](#cli) · [17 diagram types](docs/language.md)
 
 MUMU is an open-source diagram editor and [agent skill](skills/mumu/SKILL.md). Write a workflow one step per line. Rename a step on the canvas and the corresponding line changes in the source. The browser and CLI share a Rust engine for rendering and checking paths.
 
+<a id="mcp"></a>
+
+## Draw the flow while the agent writes the code
+
+Register MUMU as an MCP server for your coding agent. Each time the agent adds a step in code it updates the `.flow` file in your project folder, and the open editor redraws the changed steps. Rename a step on the canvas and the same file is saved. The agent reads that change on its next turn.
+
+```sh
+cargo install --locked --git https://github.com/losnah-think/mumu --bin mumu
+```
+
+```sh
+claude mcp add mumu -- mumu mcp
+```
+
+```sh
+codex mcp add mumu -- mumu mcp
+```
+
+Then ask the agent:
+
+> Implement the payment flow and draw it in MUMU as you go.
+
+- When the agent calls `open_canvas`, the editor opens in your default browser. Documents are not sent to MUMU servers. The editor connects only to `127.0.0.1` on this device.
+- Edits made in the connected editor are saved to the workspace file once the syntax is valid. The agent cannot overwrite a file until it has read those edits with `read_flow`.
+- The agent has five tools: `get_canvas`, `read_flow`, `audit_flow`, `write_flow` and `open_canvas`. The tool reference and security rules are in the [MCP guide (Korean)](docs/mcp.md).
+
 ## Open an n8n workflow
 
-Open the [example JSON](examples/advanced/output-ports.json) in [MUMU](https://losnah-think.github.io/mumu/) or run `mumu audit examples/advanced/output-ports.json showcase`. The IF label `T ×2 · F ×0` means two destinations on true and none on false. Expand **품질 검사 → 분기별 연결 확인** to inspect the destination IDs. MUMU imports node types and main connections locally, excluding credentials, code and settings. [Import limits and conversion instructions in Korean](docs/quality.md#n8n-파일에서-분기-확인하기).
+Open the [example JSON](examples/advanced/output-ports.json) in [MUMU](https://losnah-think.github.io/mumu/?edit) or run `mumu audit examples/advanced/output-ports.json showcase`. The IF label `T ×2 · F ×0` means two destinations on true and none on false. Expand **품질 검사 → 분기별 연결 확인** to inspect the destination IDs. MUMU imports node types and main connections locally, excluding credentials, code and settings. [Import limits and conversion instructions in Korean](docs/quality.md#n8n-파일에서-분기-확인하기).
 
 ## Try the interactive syntax guide
 
@@ -123,7 +149,7 @@ Use **내보내기** (Export) to save the editable `.flow` source or download an
 
 ## Draft a flowchart with a model
 
-In the [editor](https://losnah-think.github.io/mumu/), select **AI로 그리기** (Draw with AI) → **로컬** (Local). Your browser connects directly to an OpenAI-compatible API on this device. Basic editing and rendering work without a model or API key.
+In the [editor](https://losnah-think.github.io/mumu/?edit), select **AI로 그리기** (Draw with AI) → **로컬** (Local). Your browser connects directly to an OpenAI-compatible API on this device. Basic editing and rendering work without a model or API key.
 
 **[Open the locally generated order example](https://losnah-think.github.io/mumu/?example=local-order)** · [Flow source](examples/commerce/local-order.flow)
 
@@ -166,12 +192,12 @@ Browser extensions can [expose API keys](https://help.openai.com/en/articles/511
 
 ## Open and save files on GitHub
 
-1. In the [hosted editor](https://losnah-think.github.io/mumu/), click **GitHub → GitHub 로그인** (Sign in) and authorize the popup. Local builds support file downloads via **내보내기** (Export).
+1. In the [hosted editor](https://losnah-think.github.io/mumu/?edit), click **GitHub → GitHub 로그인** (Sign in) and authorize the popup. Local builds support file downloads via **내보내기** (Export).
 2. Follow **앱 설치 · 저장소 선택** (Install app and select repositories) to [MUMU Diagram](https://github.com/apps/mumu-diagram). Choose **Only select repositories**. The app needs read and write access to contents and read access to metadata. Return to the editor and click **저장소 새로고침** (Refresh repositories).
 3. Choose a repository and a path such as `diagrams/checkout.flow`. **현재 페이지** (Current page) includes source and comments up to 256 KiB. **전체 프로젝트** (Whole project) saves all pages, original files and source lines in a `.flowproj` up to 1 MiB.
 4. Click **GitHub에 저장** (Save to GitHub). Review visibility, default branch and path before confirming the commit. Public repositories expose both content and history. For an existing file, first use **열기** (Open) at the same path. If the remote version changes after you open it, the editor blocks the overwrite.
 
-**MUMU does not autosave or store documents or model API keys on its servers.** A [stateless login function](auth/api/exchange.mjs) in Seoul exchanges a one-time authorization code and PKCE verifier for an access token and passes it back to your browser without retaining it. Documents and model keys never enter that function. The browser [transfers files directly to and from GitHub](web/src/github.ts). The token lives only in tab memory. Click **연결 해제** (Disconnect) or reload to clear the session. [Manage installation permissions on GitHub](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps).
+**MUMU does not autosave to GitHub or store documents or model API keys on its servers.** A [stateless login function](auth/api/exchange.mjs) in Seoul exchanges a one-time authorization code and PKCE verifier for an access token and passes it back to your browser without retaining it. Documents and model keys never enter that function. The browser [transfers files directly to and from GitHub](web/src/github.ts). The token lives only in tab memory. Click **연결 해제** (Disconnect) or reload to clear the session. [Manage installation permissions on GitHub](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps).
 
 ## Agent skill
 
@@ -229,6 +255,7 @@ mumu pages system.drawio
 - `mumu pages` lists four pages. Run `mumu from-drawio system.drawio 2 -o restored.flow` to recover the editable checkout rules from page two.
 - For a single diagram, run `mumu drawio rules.flow -o rules.drawio`. Generate an offline viewer with `mumu viewer rules.flow -o rules.html`.
 - `-o` creates a new file and refuses to overwrite an existing one.
+- `mumu mcp [folder]` is the MCP server your agent starts. See [Draw the flow while the agent writes the code](#mcp).
 - Mermaid and PlantUML support is partial. Keep originals when converting to draw.io because layouts and styles can change. Editable exports and standalone HTML can include source text and metadata. Review them before sharing.
 
 ## License

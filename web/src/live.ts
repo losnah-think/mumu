@@ -163,6 +163,11 @@ export async function postView(link: Link, path: string, selection: Selection, s
   if (status !== 204) throw malformed()
 }
 
+// A page served from this computer reaches the bridge without the browser's local network prompt.
+export function servedLocally(hostname: string) {
+  return /^(localhost|127\.0\.0\.1|\[::1\])$|\.localhost$/.test(hostname)
+}
+
 export function retryDelay(failures: number) {
   return [1000, 2000, 5000][Math.min(Math.max(failures, 1), 3) - 1]
 }

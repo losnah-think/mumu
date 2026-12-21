@@ -4,7 +4,7 @@ import { formatOf, isExternal } from './flow'
 import type { Preview } from './flow'
 import {
   LiveError, addressWithoutToken, changedNodes, getChanges, getFile, liveLink, livePort, liveToken,
-  needsSave, nextPath, postView, putFile, retryDelay,
+  needsSave, nextPath, postView, putFile, retryDelay, servedLocally,
 } from './live.ts'
 import type { Changes, FileBody, FileEntry, Selection } from './live.ts'
 import './live.css'
@@ -34,6 +34,28 @@ const reasons: Partial<Record<Status, string>> = {
   notoken: '접속 토큰 없음 · 에이전트에서 open_canvas 다시 실행',
 }
 
+// Chrome holds the first request from a public page to this computer until its permission prompt is answered.
+function useLocalAccess() {
+  const [access, setAccess] = useState('')
+  useEffect(() => {
+    if (!requested || servedLocally(location.hostname) || !navigator.permissions) return
+    let permission: PermissionStatus | undefined
+    let gone = false
+    const read = () => permission && setAccess(permission.state)
+    void (async () => {
+      // Newer Chrome names the loopback permission separately; other browsers reject both names.
+      for (const name of ['loopback-network', 'local-network-access']) {
+        try { permission = await navigator.permissions.query({ name: name as PermissionName }); break } catch { /* unknown name */ }
+      }
+      if (gone || !permission) return
+      read()
+      permission.addEventListener('change', read)
+    })()
+    return () => { gone = true; permission?.removeEventListener('change', read) }
+  }, [])
+  return access
+}
+
 const nodesOf = (result?: Preview) => result && !isExternal(result) && !result.diagram.view ? result.diagram.nodes : []
 const nameOf = (path: string) => path.split('/').at(-1) ?? path
 
@@ -51,6 +73,7 @@ export function useLive(host: Host) {
   const [rejected, setRejected] = useState<{ source: string; message: string }>()
   const [highlight, setHighlight] = useState<string[]>()
   const [, bump] = useReducer((n: number) => n + 1, 0)
+  const access = useLocalAccess()
   const s = useRef({
     path: undefined as string | undefined, rev: '', synced: undefined as string | undefined, inflight: undefined as string | undefined,
     focus: -1, paused: false, gen: 0, view: '', before: undefined as { id: string; label: string }[] | undefined, expect: '',
@@ -259,7 +282,7 @@ export function useLive(host: Host) {
   }
 
   return {
-    active: requested, status, reason, workspace, files, path, paused, conflict, saving, highlight,
+    active: requested, status, reason, workspace, files, path, paused, conflict, saving, highlight, access,
     refused: rejected?.source === host.flow ? rejected.message : '',
     attached, unsaved, plan,
     blank: requested && !path && !paused,
@@ -288,9 +311,9 @@ export function LiveStatus({ live, error }: { live: Live; error: boolean }) {
   const icon = status === 'connecting' ? <LoaderCircle className="spinner" />
     : status === 'online' ? (paused ? <CirclePause /> : <CircleCheck />)
     : status === 'offline' ? <CloudOff /> : <CircleAlert />
-  const label = status === 'connecting' ? '연결 중'
+  const label = status === 'connecting' ? (live.access === 'prompt' ? '브라우저 권한 허용 대기' : '연결 중')
     : status === 'online' ? '연결됨 · ' + live.workspace
-    : status === 'offline' ? '연결 끊김' : live.reason
+    : status === 'offline' ? (live.access === 'denied' ? '연결 안 함 · 브라우저 권한 차단' : '연결 끊김') : live.reason
   return <div className={'live live-' + status}>
     <span role="status" className="live-state" title={label}>{icon}<span>{label}</span>{saved && <small>{saved}</small>}</span>
     {status === 'offline' && <button className="secondary" onClick={live.reconnect}><RefreshCw /><span>다시 연결</span></button>}
@@ -318,9 +341,18 @@ export function LiveEmpty({ live }: { live: Live }) {
   const waiting = status === 'connecting' || (status === 'online' && files?.length !== 0)
   return <main className="live-empty">
     <section role="status">
-      {waiting ? <>
+      {waiting && live.access === 'prompt' ? <>
+        <CircleAlert />
+        <h2>브라우저 권한 허용 대기</h2>
+        <p>주소창 아래 권한 요청에서 허용 선택 · 이 컴퓨터에서 실행 중인 mumu mcp와 연결하는 요청</p>
+      </> : waiting ? <>
         <LoaderCircle className="spinner" />
         <h2>작업 폴더 불러오는 중</h2>
+      </> : status === 'offline' && live.access === 'denied' ? <>
+        <CloudOff />
+        <h2>연결 안 함 · 브라우저가 이 컴퓨터 연결을 차단</h2>
+        <p>주소창 왼쪽 사이트 설정에서 로컬 네트워크 접근 허용 후 다시 연결</p>
+        <button className="secondary" onClick={live.reconnect}><RefreshCw />다시 연결</button>
       </> : status === 'offline' ? <>
         <CloudOff />
         <h2>연결 끊김 · mumu mcp 응답 없음</h2>

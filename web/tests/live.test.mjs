@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   addressWithoutToken, changedNodes, getChanges, getFile, liveLink, livePort, liveToken,
-  needsSave, nextPath, postView, putFile, retryDelay,
+  needsSave, nextPath, postView, putFile, retryDelay, servedLocally,
 } from '../src/live.ts'
 
 const token = 'ab'.repeat(32)
@@ -199,4 +199,9 @@ test('highlight added and renamed nodes only', () => {
   const before = [{ id: 'a', label: '주문' }, { id: 'b', label: '결제' }, { id: 'c', label: '삭제' }]
   const after = [{ id: 'a', label: '주문' }, { id: 'b', label: '결제 승인' }, { id: 'd', label: '배송' }]
   assert.deepEqual(changedNodes(before, after), ['b', 'd'])
+})
+
+test('only a page served from this computer skips the local network prompt', () => {
+  for (const host of ['localhost', '127.0.0.1', '[::1]', 'app.localhost']) assert.equal(servedLocally(host), true, host)
+  for (const host of ['losnah-think.github.io', 'localhost.example.com', '127.0.0.1.example.com', '']) assert.equal(servedLocally(host), false, host)
 })

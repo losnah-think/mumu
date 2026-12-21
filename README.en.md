@@ -10,6 +10,8 @@ MUMU is an open-source diagram editor and [agent skill](skills/mumu/SKILL.md). W
 
 ## Draw the flow while the agent writes the code
 
+[![The flowchart grows each time the agent calls write_flow, and a step renamed on the canvas is saved to the same file](docs/mcp-demo.gif)](https://losnah-think.github.io/mumu/)
+
 Register MUMU as an MCP server for your coding agent. Each time the agent adds a step in code it updates the `.flow` file in your project folder, and the open editor redraws the changed steps. Rename a step on the canvas and the same file is saved. The agent reads that change on its next turn.
 
 ```sh

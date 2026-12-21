@@ -10,7 +10,7 @@ MUMU는 업무 절차를 그리는 오픈소스 편집기이자 [에이전트 �
 
 ## 코드를 짜는 동안 흐름이 그려집니다
 
-[![에이전트가 write_flow로 저장한 주문 처리 흐름도와 Flow 원문](web/public/og.png)](https://losnah-think.github.io/mumu/)
+[![에이전트가 write_flow로 단계를 넣을 때마다 흐름도가 자라고, 사람이 캔버스에서 고친 이름이 같은 파일에 저장되는 과정](docs/mcp-demo.gif)](https://losnah-think.github.io/mumu/)
 
 코딩 에이전트에 MUMU를 MCP 서버로 등록하세요. 에이전트가 코드에 단계를 넣을 때마다 프로젝트 폴더의 `.flow` 파일을 고치고, 열어 둔 편집기가 바뀐 단계를 바로 다시 그립니다. 편집기에서 단계 이름을 고치면 같은 파일에 저장되고, 에이전트는 다음 작업에서 그 변경을 읽습니다.
 

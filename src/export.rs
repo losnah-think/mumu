@@ -3,6 +3,7 @@ use crate::{
     Diagram, Kind, Node,
     render::{activity_routes, geometry, group_geometry, guard},
 };
+use base64::Engine;
 use serde_json::{Value, json};
 use std::{collections::HashMap, fmt::Write};
 
@@ -16,7 +17,14 @@ fn xml(s: &str) -> String {
 
 fn node_style(d: &Diagram, n: &Node) -> String {
     let t = n.kind.as_str();
-    let shape = if let Some(s) = &n.shape {
+    let icon = n.icon().and_then(crate::icons::find);
+    let shape = if let Some(icon) = icon {
+        // mxGraph splits styles on ';', so its data URIs omit ";base64".
+        let image = base64::engine::general_purpose::STANDARD.encode(icon.svg());
+        format!(
+            "shape=label;rounded=1;arcSize=12;imageAlign=center;imageVerticalAlign=top;imageWidth=62;imageHeight=65;spacingTop=62;image=data:image/svg+xml,{image};"
+        )
+    } else if let Some(s) = &n.shape {
         format!("shape={s};outlineConnect=0;")
     } else if d.kind == Kind::Network {
         let network = match t {
@@ -95,6 +103,7 @@ fn node_style(d: &Diagram, n: &Node) -> String {
     let outside = d.kind == Kind::Network
         || n.shape.is_some()
         || shape.contains("verticalLabelPosition=bottom");
+    let outside = outside && icon.is_none();
     let (layout, font) = if outside {
         (
             "verticalLabelPosition=bottom;verticalAlign=top;labelBackgroundColor=#ffffff;labelWidth=140;",
@@ -188,11 +197,16 @@ pub fn ir(d: &Diagram) -> String {
             })
         })
         .collect();
+    let mut metadata = json!({"title":d.title,"type":d.kind,"direction":d.direction,"theme":d.theme,"groups":d.groups});
+    if d.isometric {
+        metadata["dimension"] = json!("2.5d");
+    }
     serde_json::to_string_pretty(&json!({
         "schema":"drawio-skill/diagram-ir/v1",
-        "metadata":{"title":d.title,"type":d.kind,"direction":d.direction,"theme":d.theme,"groups":d.groups},
+        "metadata":metadata,
         "nodes":nodes,"edges":edges,"views":[]
-    })).unwrap()
+    }))
+    .unwrap()
 }
 
 pub fn drawio(d: &Diagram) -> String {
@@ -201,7 +215,7 @@ pub fn drawio(d: &Diagram) -> String {
     }
     let mut boxes = geometry(d);
     for (n, b) in d.nodes.iter().zip(&mut boxes) {
-        if d.kind == Kind::Network || n.shape.is_some() {
+        if n.icon().is_none() && (d.kind == Kind::Network || n.shape.is_some()) {
             b.2 = b.2.min(45);
             b.3 = b.3.min(33);
         }

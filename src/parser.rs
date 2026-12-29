@@ -237,6 +237,10 @@ pub(crate) fn shape_name(s: &str) -> bool {
         })
 }
 
+fn timed(kind: Kind) -> bool {
+    matches!(kind, Kind::Timeline | Kind::Waterfall)
+}
+
 fn body(d: &mut Diagram, parents: &mut Vec<String>, t: &[&str], line: usize) -> Result<(), Error> {
     let outer = parents.len() <= 1;
     match t {
@@ -252,6 +256,36 @@ fn body(d: &mut Diagram, parents: &mut Vec<String>, t: &[&str], line: usize) -> 
             "theme",
             preset @ ("default" | "corporate" | "handdrawn" | "colorblind-safe" | "dark"),
         ] if outer && d.theme.is_empty() => d.theme = preset.to_string(),
+        ["dimension", view @ ("2d" | "2.5d")] if outer && !timed(d.kind) => {
+            d.isometric = *view == "2.5d";
+        }
+        ["icon", name, text] if outer && !timed(d.kind) => {
+            let icon = label(text, line)?;
+            if crate::icons::find(&icon).is_none() {
+                return Err(err(
+                    line,
+                    format!(
+                        "아이콘 이름을 확인하세요. 사용 가능 · {}",
+                        crate::icons::names()
+                    ),
+                ));
+            }
+            let kind = d.kind;
+            let n = d
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == *name)
+                .ok_or_else(|| err(line, "아이콘을 지정할 노드를 먼저 선언하세요."))?;
+            if crate::render::symbol(kind, n) {
+                return Err(err(
+                    line,
+                    "조건과 이벤트는 모양에 뜻이 있어 아이콘을 지정할 수 없습니다.",
+                ));
+            }
+            if n.properties.insert("flow.icon".into(), icon).is_some() {
+                return Err(err(line, "한 노드의 아이콘은 한 번만 지정할 수 있습니다."));
+            }
+        }
         [kind @ ("group" | "lane"), name, text]
             if outer
                 && !matches!(
@@ -492,6 +526,7 @@ fn new_diagram(ty: &str, title: String, line: usize) -> Result<Diagram, Error> {
         title,
         direction: String::new(),
         theme: String::new(),
+        isometric: false,
         view: None,
         groups: vec![],
         nodes,

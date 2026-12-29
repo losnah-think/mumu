@@ -184,8 +184,15 @@ struct Program<'a> {
 }
 
 fn directive(s: &str) -> bool {
-    matches!(
-        word(s).0,
+    let (name, rest) = word(s);
+    // Steps may start with these two words, so the whole form has to match.
+    let view = match name {
+        "dimension" => matches!(rest, "2d" | "2.5d"),
+        "icon" => word(rest).1.starts_with('"'),
+        _ => false,
+    };
+    view || matches!(
+        name,
         "direction"
             | "theme"
             | "position"

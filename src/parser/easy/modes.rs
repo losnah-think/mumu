@@ -146,7 +146,9 @@ impl<'a> Program<'a> {
                         self.statement(r)?;
                         continue;
                     }
-                    "position" | "direction" | "shape" => {
+                    "position" | "direction" | "shape" | "icon" | "dimension"
+                        if directive(r.text) =>
+                    {
                         return Err(err(
                             r.line,
                             "시간 도표의 위치와 크기는 입력한 시간으로 결정됩니다.",

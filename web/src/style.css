@@ -220,6 +220,11 @@ footer .lucide { width: 14px; height: 14px }
 .zoom button { min-height: 32px; min-width: 32px; padding-inline: 8px; font-variant-numeric: tabular-nums }
 .zoom button:nth-child(2) { min-width: 52px }
 .zoom .divider { margin: 0 4px }
+.views { margin-left: auto; gap: 2px }
+.zoom.views button { min-width: 44px }
+.views button[aria-pressed=true] { color: var(--dx-primary); background: var(--selected) }
+.views button:disabled, .zoom button:disabled { cursor: not-allowed }
+.views button:disabled { opacity: .55 }
 .metadata { padding: 0 14px; gap: 9px; font-weight: 550 }
 .metadata .lucide { color: var(--dx-primary) }
 .divider { height: 15px; width: 1px; background: var(--dx-line) }
@@ -230,6 +235,13 @@ footer .lucide { width: 14px; height: 14px }
 .drawing g[data-id] { cursor: move; outline-offset: 4px }
 .drawing g[data-id]:hover, .drawing g[aria-pressed=true], .drawing g:focus-visible { filter: drop-shadow(0 3px 6px #084cb540) }
 .drawing g[aria-pressed=true] { outline: 2px dashed var(--dx-primary) }
+/* A standing picture stretches the box of its node, so mark the slab itself. */
+.drawing [data-flow-plane] g[data-id]:is([aria-pressed=true], :focus-visible) { outline: none }
+.drawing [data-flow-plane] g[data-id]:is([aria-pressed=true], :focus-visible) > path:first-of-type,
+.drawing [data-flow-plane] g[data-id]:is([aria-pressed=true], :focus-visible) > .face > :first-child {
+  stroke: var(--wire-color, var(--dx-primary));
+  stroke-width: 3.5;
+}
 .viewport:has([data-flow-route]) { overflow: clip }
 .drawing [data-wire] { cursor: pointer; -webkit-tap-highlight-color: transparent }
 .drawing .wire-rail { fill: none; pointer-events: none }
@@ -237,7 +249,8 @@ footer .lucide { width: 14px; height: 14px }
 .drawing [data-flow-route]:focus { outline: none }
 .drawing [data-flow-route]:focus-visible, .drawing path.wire-active,
 .drawing [data-flow-bridge].wire-active > path:last-of-type,
-.drawing g[data-id].wire-active > title + :is(rect, path, polygon, ellipse) {
+.drawing g[data-id].wire-active > title + :is(rect, path, polygon, ellipse),
+.drawing g[data-id].wire-active > .face > :first-child {
   stroke: var(--wire-color, #0062d9);
   stroke-width: 4;
 }
@@ -385,6 +398,17 @@ footer > span:last-child { flex-shrink: 0 }
 .inspect form { display: grid; gap: 10px; margin: 6px 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--dx-line) }
 .inspect label { display: grid; gap: 4px; color: var(--dx-muted); font-size: 12px }
 .inspect label input:not([type=checkbox]) { min-width: 0; padding: 7px 10px; color: var(--dx-ink); font-size: 14px }
+/* The list scrolls on its own so that the apply button stays in reach. */
+.icon-list { max-height: clamp(176px, 32dvh, 292px); overflow-y: auto; margin-top: 4px; padding: 2px 4px; border: 1px solid var(--dx-line); border-radius: var(--dx-radius-md) }
+.icon-list b { display: block; padding: 8px 6px 2px; color: var(--dx-ink); font-size: 12px }
+.icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 4px }
+.inspect .icon-grid label { position: relative; justify-items: center; align-content: end; padding: 4px 0 6px; border: 1px solid transparent; border-radius: var(--dx-radius-md); cursor: pointer; text-align: center; line-height: 1.3; min-width: 0; overflow-wrap: anywhere }
+.inspect .icon-grid input { position: absolute; inset: 0; opacity: 0; cursor: pointer; padding: 0; height: 100% }
+.icon-grid span { height: 46px }
+.icon-grid svg { width: 44px; height: 46px; display: block }
+.icon-grid label:hover { background: var(--dx-surface) }
+.icon-grid label:has(:checked) { border-color: var(--dx-primary); background: var(--selected); color: var(--dx-ink) }
+.icon-grid label:has(:focus-visible) { outline: var(--dx-focus); outline-offset: 1px }
 .inspect .primary { min-height: 40px }
 .inspect small { display: block }
 

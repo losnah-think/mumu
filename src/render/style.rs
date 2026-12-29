@@ -49,11 +49,8 @@ pub(super) fn gap(d: &Diagram, key: &str, default: i32) -> i32 {
         .and_then(|n| metric(n, key))
         .unwrap_or(default)
 }
-pub(super) fn shape(out: &mut String, k: Kind, n: &Node, b: Bounds, c: &Caption) {
-    let Bounds { rx, ry, .. } = b;
-    let (w, h) = (rx * 2, ry * 2);
-    let ty = n.kind.as_str();
-    let fill = match ty {
+fn tint(ty: &str) -> &'static str {
+    match ty {
         "failure" | "waiting" | "security" => "#fff6df",
         "active" | "frontend" | "backend" | "ingest" | "transform" => "#e6f1ff",
         "success" | "consumer" => "#ddf6f0",
@@ -62,7 +59,36 @@ pub(super) fn shape(out: &mut String, k: Kind, n: &Node, b: Bounds, c: &Caption)
         "attention" | "transformer" | "activation" | "requirement" => "#f2ecff",
         "component" | "conv" | "pooling" | "container" | "layer" => "#e6f1ff",
         _ => "#ffffff",
-    };
+    }
+}
+
+/// An illustration above the text. Details follow the title line by line.
+pub(super) fn card(out: &mut String, n: &Node, b: Bounds, c: &Caption, icon: &str, iso: bool) {
+    let Bounds { rx, ry, .. } = b;
+    let (w, h, fill) = (rx * 2, ry * 2, tint(&n.kind));
+    let radius = metric(n, "ink.corner").unwrap_or(12);
+    write!(out,r##"<rect x="-{rx}" y="-{ry}" width="{w}" height="{h}" rx="{radius}" fill="{fill}" stroke="#91a9bd" stroke-width="1.7"/>"##).unwrap();
+    iso::icon(out, icon, b, iso);
+    let kind = if c.sub.is_empty() { 0 } else { 18 };
+    let text = kind + c.title.h + c.details.iter().map(|l| l.h + 3).sum::<i32>();
+    let mut y = (iso::ICON - 2 - text) / 2;
+    if kind > 0 {
+        Label::new(&c.sub, 210).draw(out, 0, y + kind / 2, 11, "#146c63");
+        y += kind;
+    }
+    c.title.draw(out, 0, y + c.title.h / 2, 16, "#263e59");
+    y += c.title.h + 3;
+    for line in &c.details {
+        line.draw(out, 0, y + line.h / 2, 14, "#263e59");
+        y += line.h + 3;
+    }
+}
+
+pub(super) fn shape(out: &mut String, k: Kind, n: &Node, b: Bounds, c: &Caption, iso: bool) {
+    let Bounds { rx, ry, .. } = b;
+    let (w, h) = (rx * 2, ry * 2);
+    let ty = n.kind.as_str();
+    let fill = tint(ty);
     let dash = if matches!(ty, "external" | "annotation" | "constraint") {
         "5 4"
     } else {
@@ -115,6 +141,9 @@ pub(super) fn shape(out: &mut String, k: Kind, n: &Node, b: Bounds, c: &Caption)
         };
         Label::new(icon, 40).draw(out, 0, cy, 18, "#075f57");
         y = 20;
+    } else if iso && matches!(ty, "database" | "cache" | "storage" | "nas") {
+        // The walls of the slab complete the cylinder.
+        write!(out,r##"<ellipse cx="0" cy="0" rx="{rx}" ry="{ry}" fill="#ddf6f0" stroke="#159581" stroke-width="1.6"/>"##).unwrap();
     } else if matches!(ty, "database" | "cache" | "storage" | "nas") {
         let top = -ry + 10;
         let bottom = ry - 10;
@@ -187,6 +216,17 @@ pub(super) fn finish(
 ) -> String {
     let mut defs = String::new();
     links::defs(&mut defs, &body);
+    for icon in crate::icons::all() {
+        if body.contains(&format!("\"#flow-icon-{}\"", icon.name)) {
+            write!(
+                defs,
+                r#"<g id="flow-icon-{}">{}</g>"#,
+                icon.name,
+                icon.markup()
+            )
+            .unwrap();
+        }
+    }
     if body.contains("url(#flow-shadow)") {
         defs.push_str(r##"<filter id="flow-shadow" x="-20%" y="-20%" width="150%" height="150%"><feDropShadow dx="3" dy="3" stdDeviation="1.5" flood-color="#111827" flood-opacity="0.35"/></filter>"##);
     }

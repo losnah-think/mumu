@@ -18,7 +18,7 @@ const keywords = new Set([...Object.keys(kinds), ...`
   rnn lstm gru linear loss activation block part port requirement constraint value testcase
   user script manual send receive rule event timer message parallel inclusive complex data
   annotation router switch firewall loadbalancer nas pc laptop ap cloud
-  theme group lane in field property owner shape as direction when position source
+  theme dimension icon group lane in field property owner shape as direction when position source
   require after up down left right elif continue goto
   flowchart graph TD LR RL TB BT subgraph classDef style linkStyle sequenceDiagram participant
   alt else opt loop par and break rect note activate deactivate autonumber classDiagram

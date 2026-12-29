@@ -60,14 +60,14 @@ export function restoreText(source: string, value: string) {
   })
 }
 
-export type NodeData = { id: string; label: string; line: number; source?: number; pos?: [number, number]; properties?: Record<string, string> }
+export type NodeData = { id: string; label: string; line: number; kind?: string; source?: number; pos?: [number, number]; properties?: Record<string, string> }
 export type EdgeData = { from: string; to: string; label: string; line: number }
 export type StructuredView = {
   scene:{bounds:number[];shapes:{id:string;key:string;kind:string;label:string;bounds:number[];color:string;channel:string;dx:number;dy:number;line:number|null}[]}
   family:string; language:'mermaid'|'plantuml'; partial:boolean; unsupported:string[]; recovery?:string
   records:{role:string;line:number;fields:{id:string;kind:string;value:string;start:number;end:number}[]}[]
 }
-type Diagram = { view?:StructuredView; title: string; kind: Kind; nodes: NodeData[]; edges: EdgeData[] }
+type Diagram = { view?:StructuredView; isometric?: boolean; title: string; kind: Kind; nodes: NodeData[]; edges: EdgeData[] }
 type Rendering = {
   svg: string
   warnings: { code: string; message: string; line: number }[]
@@ -148,7 +148,7 @@ export async function loadEngine(): Promise<Wasm> {
 
 export type Page = { name: string; flow: string; warnings: string[]; lines?: string[]; file?: number; part?: number; origin?: {file:number; part:number} }
 export type ExportType = 'drawio' | 'drawio.svg' | 'ir' | 'html' | 'book' | 'archify-new'
-export async function exchange<T>(format: ExportType | 'n8n' | 'formula' | 'archify-update' | 'archify-audit' | 'archify-recover' | 'drawio-recover' | 'drawio-update' | 'foreign-flow' | 'view-source' | 'archify' | 'pages' | 'standard' | 'showcase', flow: string, load = loadEngine): Promise<T> {
+export async function exchange<T>(format: ExportType | 'icons' | 'n8n' | 'formula' | 'archify-update' | 'archify-audit' | 'archify-recover' | 'drawio-recover' | 'drawio-update' | 'foreign-flow' | 'view-source' | 'archify' | 'pages' | 'standard' | 'showcase', flow: string, load = loadEngine): Promise<T> {
   const engine = await load()
   const data = JSON.parse(engine.exchange_source(format, flow))
   if (data.error) throw new Problem(data.error)
@@ -317,7 +317,7 @@ export function labelFields(flow: string, result: FlowPreview, node: NodeData): 
 // the block, comments, IDs, message separators or link syntax when reparsed.
 const reserved = new Set(('start end task decision if else elif while break continue goto io subprocess document database process ' +
   'change alert action recovery default ok error cancelled incomplete stage evidence unit ' +
-  'direction theme position style owner field source property shape require lane group').split(' '))
+  'direction theme dimension position style owner field source property shape require lane group').split(' '))
 
 function quotedLabel(label: string, quoted: boolean) {
   const plain = /^[\p{L}\p{N}]+(?: [\p{L}\p{N}]+)*$/u.test(label)
@@ -441,6 +441,50 @@ export function updateStyle(flow: string, node: NodeData, palette: string) {
     }
   }
   return restoreText(flow, lines.join('\n'))
+}
+
+// Settings the canvas writes for the author. A trailing comment stays with its line.
+function setDirective(flow: string, pattern: RegExp, id: string | undefined, text: string) {
+  const lines = editorText(flow).split('\n')
+  const { end, indent, includes } = root(lines)
+  const index = lines.findIndex(line => {
+    const match = includes(line) && pattern.exec(line)
+    return match && match[1] === id
+  })
+  if (index >= 0) {
+    const [match] = pattern.exec(lines[index])!
+    const comment = lines[index].slice(match.length).trim()
+    const row = [text, comment].filter(Boolean).join(' ')
+    lines.splice(index, 1, ...(row ? [indent + row] : []))
+  } else if (text) {
+    if (end < 0) throw new Problem('문법이 변경되었습니다. 다시 선택해 주세요.')
+    lines.splice(end, 0, indent + text)
+  }
+  return restoreText(flow, lines.join('\n'))
+}
+
+export function updateIcon(flow: string, node: NodeData, icon: string) {
+  if (icon === (node.properties?.['flow.icon'] ?? '')) return flow
+  return setDirective(flow, /^\s*icon\s+([^\s"]+)\s*"(?:\\.|[^"\\])*"/, node.id, icon && 'icon ' + node.id + ' ' + JSON.stringify(icon))
+}
+
+// Conditions and BPMN events keep their shape. Clock-based bars have no room for a picture.
+const eventKinds = ['start', 'end', 'event', 'timer', 'message', 'gateway', 'parallel', 'inclusive', 'complex']
+export function takesIcon(kind: Kind, node: NodeData) {
+  return kind !== 'timeline' && kind !== 'waterfall' && node.kind !== 'decision' && !(kind === 'bpmn' && eventKinds.includes(node.kind ?? ''))
+}
+
+export function setDimension(flow: string, isometric: boolean) {
+  return setDirective(flow, /^\s*dimension\s+2(?:\.5)?d(?=\s|#|\/\/|$)/, undefined, isometric ? 'dimension 2.5d' : '')
+}
+
+export type IconSet = { label: string; icons: { name: string; label: string; svg: string }[] }
+let iconSets: Promise<IconSet[]> | undefined
+export function loadIcons() {
+  return iconSets ??= exchange<IconSet[]>('icons', '').catch(error => {
+    iconSets = undefined
+    throw error
+  })
 }
 
 export function moveNode(flow: string, id: string, x: number, y: number) {

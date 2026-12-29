@@ -681,7 +681,8 @@ fn composition(d: &Diagram, out: &mut Vec<Value>) -> Result<(usize, usize), Stri
     if matches!(d.kind, Kind::Timeline | Kind::Waterfall) || d.edges.is_empty() {
         return Ok((0, 0));
     }
-    let layout = paths(&render(d)).ok_or("SVG에서 연결선과 문구의 위치를 읽지 못했습니다.")?;
+    let layout =
+        paths(&render::flat(d)).ok_or("SVG에서 연결선과 문구의 위치를 읽지 못했습니다.")?;
     let labels: Vec<_> = d
         .edges
         .iter()

@@ -95,9 +95,13 @@ impl Caption {
             return mermaid::bounds(shape, &self.title);
         }
         let mut b = Bounds::new(n, &self.title);
+        // An illustration replaces the glyph that some kinds reserve space for.
+        let icon = n.icon().is_some();
         if diamond(kind, n) {
             b.rx = (self.title.w + 22).max(91);
             b.ry = self.title.h + 21;
+        } else if icon {
+            b.ry += iso::ICON / 2;
         } else if matches!(
             n.kind.as_str(),
             "database" | "storage" | "nas" | "cache" | "document" | "data"
@@ -117,14 +121,14 @@ impl Caption {
         if event(kind, n) {
             b.ry += 22;
         }
-        if kind == Kind::Network || n.kind == "person" {
+        if !icon && (kind == Kind::Network || n.kind == "person") {
             b.ry += 14;
         }
         b
     }
 }
 
-pub(super) fn event(k: Kind, n: &Node) -> bool {
+pub(crate) fn event(k: Kind, n: &Node) -> bool {
     k == Kind::Bpmn
         && matches!(
             n.kind.as_str(),
@@ -134,7 +138,7 @@ pub(super) fn event(k: Kind, n: &Node) -> bool {
         && n.details.is_empty()
 }
 
-pub(super) fn diamond(k: Kind, n: &Node) -> bool {
+pub(crate) fn diamond(k: Kind, n: &Node) -> bool {
     n.kind == "decision"
         || (k == Kind::Bpmn
             && matches!(

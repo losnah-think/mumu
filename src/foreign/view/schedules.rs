@@ -18,6 +18,7 @@ pub(super) fn project(family: &str, text: &str, records: &[Record]) -> Option<Di
         title: family.into(),
         direction: "right".into(),
         theme: "default".into(),
+        isometric: false,
         groups: vec![],
         nodes: vec![],
         edges: vec![],

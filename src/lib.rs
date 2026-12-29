@@ -7,6 +7,7 @@ mod export;
 pub mod foreign;
 pub use export::{drawio, ir};
 pub mod formula;
+pub mod icons;
 pub mod n8n;
 mod parser;
 pub mod quality;
@@ -57,6 +58,9 @@ pub struct Diagram {
     pub title: String,
     pub direction: String,
     pub theme: String,
+    /// 2.5D view. Positions and routes are the same as in the flat view.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub isometric: bool,
     pub groups: Vec<Group>,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
@@ -86,6 +90,10 @@ impl Node {
             .iter()
             .all(|color| is_color(color))
             .then_some(result)
+    }
+
+    pub(crate) fn icon(&self) -> Option<&str> {
+        self.properties.get("flow.icon").map(String::as_str)
     }
 }
 
@@ -189,6 +197,19 @@ pub fn exchange(format: &str, input: &str) -> Result<serde_json::Value, String> 
         return Err("교환 파일은 8 MiB 이하여야 합니다.".into());
     }
     let content = match format {
+        "icons" => {
+            let list = |icons: &[icons::Icon]| -> Vec<_> {
+                icons
+                    .iter()
+                    .map(|i| json!({"name":i.name, "label":i.label, "svg":i.svg()}))
+                    .collect()
+            };
+            let icons = json!([
+                {"label":"일러스트", "icons":list(icons::ICONS)},
+                {"label":"로고", "icons":list(icons::LOGOS)},
+            ]);
+            return Ok(icons);
+        }
         "n8n" => n8n::import(input)?,
         "formula" => {
             let (text, variables): (String, String) =

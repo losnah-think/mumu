@@ -311,6 +311,7 @@ fn analyze<'a>(format: &str, source: &'a str) -> Result<Analysis<'a>, String> {
             title: format.into(),
             direction: "down".into(),
             theme: "default".into(),
+            isometric: false,
             view: None,
             groups: vec![],
             nodes: vec![],

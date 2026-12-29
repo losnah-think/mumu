@@ -1,0 +1,24 @@
+architecture 온라인 주문과 배송:
+    client 고객 "고객"
+    client 앱 "주문 앱"
+    service 주문 "주문 접수"
+    service 결제 "결제 승인"
+    database 재고 "재고 기록"
+    service 포장 "상품 포장"
+    external 배송 "택배 배송"
+    service 알림 "도착 알림"
+    고객 -> 앱 -> 주문
+    주문 -> 결제 "결제 요청"
+    주문 -> 재고 "수량 확인"
+    결제 -> 포장
+    재고 -> 포장
+    포장 -> 배송 -> 알림
+    icon 고객 "person"
+    icon 앱 "phone"
+    icon 주문 "server"
+    icon 결제 "card"
+    icon 재고 "database"
+    icon 포장 "package"
+    icon 배송 "truck"
+    icon 알림 "bell"
+    dimension 2.5d

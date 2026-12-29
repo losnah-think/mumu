@@ -66,6 +66,34 @@ cargo run --locked -- ir examples/presets/architecture.flow -o 기관.ir.json
 - [증설 심사](../examples/advanced/capital.flow)처럼 서로 다른 곳으로 돌아가는 선은 좌우로 나눠 배치한다. 서로 가로지르는 곳은 아치로 구분한다. [협력사 정산](../examples/advanced/settlement.flow)처럼 목적지가 같은 경로는 합류 지점을 점으로 표시하고 마지막 구간을 공유한다. 각 선은 원문과 draw.io에서 실제 업무 단계의 ID를 가리킨다.
 - `theme`으로 `default`, `corporate`, `handdrawn`, `colorblind-safe`, `dark` 중 하나를 선택한다. 배치 방향과 테마는 각각 한 번 지정할 수 있다.
 
+## 2.5D 보기와 일러스트 아이콘
+
+[온라인 주문과 배송](../examples/easy/delivery.flow)에서 두 명령을 함께 볼 수 있다. 노드를 선언한 다음 최상위 본문에 적는다.
+
+```flow
+dimension 2.5d
+icon 배송 "truck"
+```
+
+- `dimension 2.5d`는 같은 배치를 비스듬히 내려다본 그림으로 바꾼다. 줄을 지우거나 `dimension 2d`로 적으면 평면으로 돌아온다. 노드 좌표, 연결 경로와 품질 검사 결과는 두 보기에서 같다. 편집기에서는 그림 오른쪽 위의 **2D**와 **2.5D** 단추가 이 줄을 추가하거나 지운다.
+- `icon ID "이름"`은 노드를 입체 일러스트나 브랜드 로고로 바꾼다. 2D에서는 카드 위쪽에, 2.5D에서는 판 위에 세워 그린다. 편집기에서는 노드를 선택하고 **아이콘**에서 고른 뒤 **적용**을 누른다. 노드마다 한 번 지정한다.
+- 조건 마름모와 BPMN 이벤트는 모양이 뜻을 나타내므로 아이콘을 받지 않는다. `timeline`과 `waterfall`은 2D로만 그린다. Mermaid와 PlantUML은 Flow로 변환한 뒤 사용한다.
+- SVG, PNG와 탐색형 뷰어에는 두 설정이 모두 반영된다. draw.io에는 아이콘 그림만 옮기고 배치는 2D로 저장한다.
+
+| 분야 | 이름 |
+|---|---|
+| 사람과 문서 | `person` 사용자, `team` 팀, `document` 문서, `checklist` 검토, `stamp` 결재, `mail` 메일, `calendar` 일정, `chart` 보고서 |
+| 거래와 물류 | `card` 결제 카드, `coins` 정산, `package` 상자, `truck` 배송, `store` 매장, `building` 회사 |
+| 기기와 시스템 | `laptop` 노트북, `phone` 휴대폰, `browser` 웹 화면, `server` 서버, `database` 데이터베이스, `cloud` 클라우드, `chip` 자동 처리, `queue` 대기열 |
+| 처리와 보안 | `gear` 처리, `lock` 잠금, `shield` 보안, `bell` 알림 |
+| 로고 · 개발과 운영 | `github` `gitlab` `docker` `kubernetes` `googlecloud` `cloudflare` `firebase` `supabase` `nginx` |
+| 로고 · 데이터 | `postgresql` `mysql` `mongodb` `redis` `kafka` `elasticsearch` |
+| 로고 · 언어와 프레임워크 | `react` `nodejs` `python` `typescript` `springboot` |
+| 로고 · 협업과 문서 | `jira` `confluence` `notion` `figma` `discord` `gmail` `googlesheets` `googledrive` `n8n` |
+| 로고 · 결제와 메신저 | `stripe` `paypal` `shopify` `kakaotalk` 카카오톡, `naver` 네이버, `line` 라인 |
+
+로고는 입체 타일에 단색으로 그린다. 이름과 로고의 상표권은 각 회사에 있다. 색이나 기울기를 바꾸지 못하게 하는 브랜드 지침도 있으므로 외부에 게시하기 전에 확인한다. [로고 출처와 사용 조건](../src/icons/LOGO-LICENSE)
+
 ## 색상과 필수 선행 단계
 
 [구매 승인 통제](../examples/advanced/approval.flow)처럼 노드 선언 후 아래 명령을 쓴다.

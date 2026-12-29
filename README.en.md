@@ -36,6 +36,14 @@ Then ask the agent:
 - Edits made in the connected editor are saved to the workspace file once the syntax is valid. The agent cannot overwrite a file until it has read those edits with `read_flow`.
 - The agent has five tools: `get_canvas`, `read_flow`, `audit_flow`, `write_flow` and `open_canvas`. The tool reference and security rules are in the [MCP guide (Korean)](docs/mcp.md).
 
+## Switch between 2D and 2.5D
+
+[![An order from customer to payment, packing, delivery and arrival notice, drawn in 2.5D with illustrations](docs/delivery.svg)](https://losnah-think.github.io/mumu/?example=delivery)
+
+[Open the delivery example](https://losnah-think.github.io/mumu/?example=delivery) · [Source](examples/easy/delivery.flow) · [All icon and logo names](docs/language.md#25d-보기와-일러스트-아이콘)
+
+Press **2D** or **2.5D** at the top right of the canvas. Positions and connections stay the same. To turn a box into an illustration or a brand logo, select the node, choose a picture under **아이콘** and press **적용**. Both settings are saved in the source as `dimension 2.5d` and `icon delivery "truck"`.
+
 ## Open an n8n workflow
 
 Open the [example JSON](examples/advanced/output-ports.json) in [MUMU](https://losnah-think.github.io/mumu/?edit) or run `mumu audit examples/advanced/output-ports.json showcase`. The IF label `T ×2 · F ×0` means two destinations on true and none on false. Expand **품질 검사 → 분기별 연결 확인** to inspect the destination IDs. MUMU imports node types and main connections locally, excluding credentials, code and settings. [Import limits and conversion instructions in Korean](docs/quality.md#n8n-파일에서-분기-확인하기).
@@ -264,4 +272,4 @@ mumu pages system.drawio
 
 ## License
 
-MUMU code and the skill use the [MIT license](LICENSE). Bundled icons retain their own terms, including [Open Iconic (MIT)](src/standalone/assets/ICON-LICENSE) and [Open Security Architecture and its adaptations (CC BY-SA 4.0)](src/standalone/assets/OSA-LICENSE).
+MUMU code and the skill use the [MIT license](LICENSE). Bundled icons retain their own terms, including [35 brand logos from Simple Icons (CC0 1.0, trademarks of their owners)](src/icons/LOGO-LICENSE), [Open Iconic (MIT)](src/standalone/assets/ICON-LICENSE) and [Open Security Architecture and its adaptations (CC BY-SA 4.0)](src/standalone/assets/OSA-LICENSE).

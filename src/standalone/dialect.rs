@@ -155,6 +155,7 @@ pub(super) fn archimate(text: &str) -> Result<Output, String> {
         title: "ArchiMate".into(),
         direction: "down".into(),
         theme: "default".into(),
+        isometric: false,
         view: None,
         groups: vec![],
         nodes: vec![],

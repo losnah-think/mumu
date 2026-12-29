@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { autoLayout, constrain, moveNode, readFlow, updateLabels, updateStyle } from '../src/flow.ts'
+import { autoLayout, constrain, moveNode, readFlow, updateLabels, updateStyle, setDimension, updateIcon, takesIcon } from '../src/flow.ts'
 
 test('move a node twice, keeping sibling names and the closing brace', () => {
   const input = 'flow "결재" {\n    task 검토 "검토"\n    task 검토2 "재검토"\n    position 검토2 10 20\n}\n'
@@ -94,4 +94,30 @@ test('edit migrated multiline node and explicitly blank sequence message in plac
     {target:{id:'a',line:2,label:'업무\n담당'},label:'구매\n담당'},
     {target:{from:'a',to:'b',line:4,label:''},label:'요청'},
   ]),source.replace('업무','구매').replace('""','"요청"'))
+})
+
+test('switch the 2.5D view without touching other lines or comments', () => {
+  for (const source of ['flow 구매:\n    start 신청\n    end 발주\n', 'flow "구매" {\r\n  start a "신청"\r\n}\r\n']) {
+    const tilted = setDimension(source, true)
+    assert.equal(tilted.match(/dimension 2\.5d/g).length, 1)
+    assert.equal(setDimension(tilted, false), source)
+  }
+  const noted = 'flow 구매:\n    dimension 2d # 회의용\n    dimension 검토\n'
+  assert.equal(setDimension(noted, true), 'flow 구매:\n    dimension 2.5d # 회의용\n    dimension 검토\n')
+  assert.equal(setDimension(noted, false), 'flow 구매:\n    # 회의용\n    dimension 검토\n')
+})
+
+test('set, change and remove one node icon', () => {
+  const source = 'flow 구매:\n    a = 신청\n    a2 = 검토\n    icon a2 "stamp"\n'
+  const node = { id: 'a', label: '신청', line: 2, kind: 'task' }
+  const added = updateIcon(source, node, 'person')
+  assert.equal(added, source + '    icon a "person"\n')
+  const drawn = { ...node, properties: { 'flow.icon': 'person' } }
+  assert.equal(updateIcon(added, drawn, 'person'), added)
+  assert.equal(updateIcon(added, drawn, 'team'), source + '    icon a "team"\n')
+  assert.equal(updateIcon(added, drawn, ''), source)
+  assert.equal(takesIcon('flow', node), true)
+  assert.equal(takesIcon('flow', { ...node, kind: 'decision' }), false)
+  assert.equal(takesIcon('bpmn', { ...node, kind: 'gateway' }), false)
+  assert.equal(takesIcon('timeline', node), false)
 })

@@ -413,6 +413,10 @@ pub fn compare(a: &Diagram, b: &Diagram) -> Vec<String> {
     if a.theme != b.theme {
         changes.push(format!("테마 변경 · {} → {}", a.theme, b.theme));
     }
+    if a.isometric != b.isometric {
+        let view = |d: &Diagram| if d.isometric { "2.5D" } else { "2D" };
+        changes.push(format!("보기 변경 · {} → {}", view(a), view(b)));
+    }
     if a.groups != b.groups {
         changes.push("그룹 또는 레인 구성 변경".to_string());
     }
@@ -444,6 +448,7 @@ pub fn compare(a: &Diagram, b: &Diagram) -> Vec<String> {
                     ("도형", n.shape != m.shape),
                     ("담당자", n.owner != m.owner),
                     ("노드 색상", n.palette() != m.palette()),
+                    ("아이콘", n.icon() != m.icon()),
                     (
                         "필수 선행 단계",
                         !n.properties

@@ -9,7 +9,9 @@ const box = svg.viewBox.baseVal
 const glyphs = new Map([...svg.querySelectorAll('g[data-id]')].map(g=>[g.dataset.id,g]))
 // The Rust scene emits one top-level unfilled path per edge in source order.
 // Never attach identities to a different or incomplete set of paths.
-const paths = [...svg.querySelectorAll(':scope > path[fill="none"]')]
+// A 2.5D scene keeps the same children one level deeper, on its projected plane.
+const routes = root => [...(root.querySelector(':scope > [data-flow-plane]') ?? root).querySelectorAll(':scope > path[fill="none"]')]
+const paths = routes(svg)
 if(paths.length !== edges.length) paths.length = 0
 const narrow = matchMedia('(max-width:880px)')
 const reduced = matchMedia('(prefers-reduced-motion:reduce)')
@@ -64,10 +66,16 @@ function mapRect(x,y,w,h,fill) {
   radar.append(el)
   return el
 }
+function toScene(el,point) {
+  for(;el!==svg;el=el.parentNode) point = point.matrixTransform(el.transform.baseVal.consolidate()?.matrix)
+  return point
+}
 function bounds(g) {
   const b = g.getBBox()
-  const {x,y} = new DOMPoint(b.x,b.y).matrixTransform(g.transform.baseVal.consolidate()?.matrix)
-  return {x,y,w:b.width,h:b.height}
+  const corners = [[0,0],[1,0],[0,1],[1,1]].map(([u,v])=>toScene(g,new DOMPoint(b.x+u*b.width,b.y+v*b.height)))
+  const xs = corners.map(p=>p.x), ys = corners.map(p=>p.y)
+  const x = Math.min(...xs), y = Math.min(...ys)
+  return {x,y,w:Math.max(...xs)-x,h:Math.max(...ys)-y}
 }
 const geometry = new Map()
 for(const [id,g] of glyphs) {

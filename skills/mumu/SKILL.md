@@ -46,6 +46,8 @@ flow 구매 승인:
 
 분기 다음 줄은 열린 경로만 합류한다. 반려에서 끝나야 하면 `goto 요청` 대신 `end 반려 완료`를 쓴다. 비교가 필요한 단계에는 순서가 달라져도 같은 ID를 쓴다. `mindmap`은 부모 끝에 콜론을 붙이고 `sequence`는 `요청자 -> 구매팀: 견적 요청`처럼 적는다. 다른 유형은 [17종 문법과 예제](https://github.com/losnah-think/mumu/blob/main/docs/language.md)를 참조한다.
 
+발표용 그림이나 2.5D를 요청받으면 단계에 ID를 붙이고 본문 끝에 `dimension 2.5d`와 `icon 요청 "person"`처럼 적는다. 조건 마름모에는 아이콘을 쓰지 않는다. [아이콘 이름](https://github.com/losnah-think/mumu/blob/main/docs/language.md#25d-보기와-일러스트-아이콘)
+
 결재가 여러 번이면 단계마다 승인 조건과 반려 후 복귀 지점을 따로 확인한다. 반려 사유 안내, 자료 보완, 재검토를 원문에 맞게 구분하고 `goto`로 정확한 단계에 연결한다. 기본 세로 배치에서는 승인 경로가 아래로 이어지고 반려 경로가 옆으로 갈라진다. 자동 배치를 먼저 쓰고 `edge_crossing`, `shared_corridor`, `off_vertex`이 남는지 검사한다. [네 단계 결재](https://github.com/losnah-think/mumu/blob/main/examples/advanced/review.flow)와 [24단계 구매·정산](https://github.com/losnah-think/mumu/blob/main/examples/advanced/procurement.flow)을 참고한다.
 
 반려가 많으면 각 보완 작업을 실제 복귀 단계의 ID에 연결한다. [심사 14단계](https://github.com/losnah-think/mumu/blob/main/examples/advanced/capital.flow)처럼 복귀 지점이 다르면 각각 구분하고, [정산 16단계](https://github.com/losnah-think/mumu/blob/main/examples/advanced/settlement.flow)처럼 한곳으로 돌아가면 같은 ID를 재사용한다. 판단 마름모의 꼭짓점에 선이 정확히 닿는지 확인한다. 합류는 점, 교차는 아치로 표시한다. 경로를 따라갈 때 편집기에서 반려선을 선택한다. `coverage.bridges`가 있으면 교차점 수를 그대로 알린다.

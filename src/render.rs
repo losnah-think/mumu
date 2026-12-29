@@ -2,6 +2,7 @@ mod activity;
 mod annotations;
 mod compact;
 mod containers;
+mod iso;
 mod lanes;
 mod links;
 pub(crate) mod mermaid;
@@ -404,6 +405,8 @@ fn layout(
 
 #[derive(Default)]
 struct Canvas {
+    /// Projected extent, tracked only for the 2.5D view.
+    iso: Option<[f64; 4]>,
     reverse: bool,
     activity: bool,
     routes: Option<Vec<Vec<(i32, i32)>>>,
@@ -416,6 +419,12 @@ impl Canvas {
     fn include(&mut self, x: i32, y: i32, rx: i32, ry: i32) {
         let (l, t, r, b) = self.extent.unwrap_or((x, y, x, y));
         self.extent = Some((l.min(x - rx), t.min(y - ry), r.max(x + rx), b.max(y + ry)));
+        if let Some([l, t, r, b]) = &mut self.iso {
+            *l = l.min(iso::project(x - rx, y + ry).0);
+            *t = t.min(iso::project(x - rx, y - ry).1);
+            *r = r.max(iso::project(x + rx, y - ry).0);
+            *b = b.max(iso::project(x + rx, y + ry).1);
+        }
     }
 
     fn badge(&mut self, text: &str, x: i32, y: i32, limit: i32, sequence: bool, source: &Node) {
@@ -865,6 +874,19 @@ impl Canvas {
         };
         write!(out, r#"<g data-flow-box="{box_x} {box_y} {w} {h}" data-flow-label="{name}" data-id="{}" data-x="{x}" data-y="{y}" data-base-x="{}" data-base-y="{}" data-rx="{rx}" data-ry="{ry}" data-min-x="{l}" data-max-x="{r}" data-min-y="{t}" data-max-y="{bottom}" data-kind="{}" data-shape="{}"{shadow} transform="translate({x} {y})" role="group" aria-label="{name}"><title>{name}</title>"#,
                xml(&node.id),base.x,base.y,xml(&node.kind),xml(node.shape.as_deref().unwrap_or(""))).unwrap();
+        let iso = self.iso.is_some();
+        let b = if iso {
+            let edge = iso::lift(node) / 2;
+            Bounds {
+                rx: rx - edge,
+                ry: ry - edge,
+                ..b
+            }
+        } else {
+            b
+        };
+        let Bounds { rx, ry, .. } = b;
+        let (w, h) = (rx * 2, ry * 2);
         if matches!(d.kind, Kind::Timeline | Kind::Waterfall) {
             timed::draw(out, d, node, b, caption);
             out.push_str("</g>");
@@ -879,6 +901,11 @@ impl Canvas {
             out.push_str("</g>");
             return;
         }
+        if let Some(name) = node.icon() {
+            style::card(out, node, b, caption, name, iso);
+            out.push_str("</g>");
+            return;
+        }
         if (!matches!(
             d.kind,
             Kind::Flow | Kind::Swimlane | Kind::Sequence | Kind::Mindmap | Kind::Tree
@@ -889,7 +916,7 @@ impl Canvas {
                 "io" | "document" | "database" | "subprocess" | "process"
             )
         {
-            style::shape(out, d.kind, node, b, caption);
+            style::shape(out, d.kind, node, b, caption, iso);
             out.push_str("</g>");
             return;
         }
@@ -1008,7 +1035,17 @@ pub(super) fn render_preview(d: &Diagram, refine: bool) -> String {
     if let Some(view) = &d.view {
         return view.svg().to_owned();
     }
-    draw(d, None, &[], true, refine)
+    draw(d, None, &[], true, refine, d.isometric)
+}
+
+/// The quality checks read routes and labels on the plane they are laid out on.
+pub(crate) fn flat(d: &Diagram) -> String {
+    draw(d, None, &[], true, true, false)
+}
+
+/// Shapes that carry meaning of their own and cannot become an illustration.
+pub(crate) fn symbol(kind: Kind, n: &Node) -> bool {
+    scene::diamond(kind, n) || scene::event(kind, n)
 }
 
 pub(crate) fn block_grid(
@@ -1053,14 +1090,24 @@ pub(crate) fn block_grid(
 }
 
 pub(crate) fn annotated(d: &Diagram, title: Option<&str>, notes: &[&str]) -> String {
-    draw(d, title, notes, false, true)
+    draw(d, title, notes, false, true, false)
 }
 
-fn draw(d: &Diagram, title: Option<&str>, notes: &[&str], native: bool, refine: bool) -> String {
+fn draw(
+    d: &Diagram,
+    title: Option<&str>,
+    notes: &[&str],
+    native: bool,
+    refine: bool,
+    isometric: bool,
+) -> String {
     let scene = Scene::preview(d, refine);
     let boxes = &scene.actual;
     let links = &scene.links;
-    let mut canvas = Canvas::default();
+    let mut canvas = Canvas {
+        iso: isometric.then_some([f64::MAX, f64::MAX, f64::MIN, f64::MIN]),
+        ..Canvas::default()
+    };
     for panel in &scene.panels {
         let Bounds { x, y, rx, ry } = panel.bounds;
         canvas.include(x, y, rx, ry);
@@ -1102,7 +1149,12 @@ fn draw(d: &Diagram, title: Option<&str>, notes: &[&str], native: bool, refine: 
         }
         _ => canvas.flow(d, &scene, scene.right, native),
     }
-    for i in 0..d.nodes.len() {
+    let mut order: Vec<_> = (0..d.nodes.len()).collect();
+    if isometric {
+        // Far to near: an illustration may only cover what stands behind it.
+        order.sort_by_key(|&i| boxes[i].x + boxes[i].y);
+    }
+    for i in order {
         if d.nodes[i].properties.contains_key("uml.hidden")
             || d.nodes[i].properties.contains_key("uml.container")
         {
@@ -1115,6 +1167,26 @@ fn draw(d: &Diagram, title: Option<&str>, notes: &[&str], native: bool, refine: 
             let node = style::outline(node, &d.nodes[i]);
             style::paint(&mut canvas.body, &node, colors);
         }
+        if isometric {
+            let node = canvas.body.split_off(start);
+            iso::raise(&mut canvas.body, &node, iso::lift(&d.nodes[i]));
+        }
+    }
+    if let Some([l, t, r, b]) = canvas.iso {
+        let body = format!(
+            r#"<g data-flow-plane="" transform="{}">{}</g>"#,
+            iso::PLANE,
+            canvas.body
+        );
+        // Illustrations rise above the far corner of their slab.
+        let sky = if d.nodes.iter().any(|n| n.icon().is_some()) {
+            60.
+        } else {
+            24.
+        };
+        let (x, y) = (l.floor() as i32 - 24, (t - sky).floor() as i32);
+        let (w, h) = (r.ceil() as i32 + 24 - x, b.ceil() as i32 + 24 - y);
+        return style::finish(d, body, x, y, w, h, native);
     }
     let (l, t, r, b) = canvas.extent.unwrap_or_default();
     let center = (l + r) / 2;

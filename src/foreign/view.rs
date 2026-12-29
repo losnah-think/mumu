@@ -425,6 +425,7 @@ pub(crate) fn parse(flow: &str) -> Result<Diagram, Error> {
         title: family.into(),
         direction: "down".into(),
         theme: "default".into(),
+        isometric: false,
         groups: vec![],
         nodes: vec![],
         edges: vec![],

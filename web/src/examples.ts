@@ -21,6 +21,7 @@ import easyLifecycleFlow from '../../examples/easy/lifecycle.flow?raw'
 import easyTreeFlow from '../../examples/easy/tree.flow?raw'
 import easyTimelineFlow from '../../examples/easy/timeline.flow?raw'
 import easyWaterfallFlow from '../../examples/easy/waterfall.flow?raw'
+import delivery from '../../examples/easy/delivery.flow?raw'
 import purchaseFlow from '../../examples/purchase.flow?raw'
 import systemFlow from '../../examples/system.flow?raw'
 import sequenceFlow from '../../examples/sequence.flow?raw'
@@ -45,6 +46,7 @@ import galleryRequestPuml from '../../examples/gallery/request.puml?raw'
 
 export const starters = [
   { name: '쉬운 문법 · 구매 승인', flow: easyFirstFlow },
+  { name: '2.5D · 온라인 주문과 배송', flow: delivery },
   { name: '실무 · 데이터센터 증설 결재 14단계', flow: capital },
   { name: '실무 · 협력사 정산 16단계와 공통 반려처', flow: settlement },
   { name: '실무 · 지출 결재 4단계와 반려 경로', flow: review },
@@ -91,6 +93,7 @@ export const starters = [
 
 export function initialFlow() {
   switch (new URLSearchParams(location.search).get('example')) {
+    case 'delivery': return delivery
     case 'capital': return capital
     case 'settlement': return settlement
     case 'review': return review

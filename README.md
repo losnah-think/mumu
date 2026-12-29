@@ -36,6 +36,14 @@ codex mcp add mumu -- mumu mcp
 - 연결된 편집기에서 고친 내용은 문법이 올바를 때 작업 폴더의 파일에 바로 저장됩니다. 에이전트는 그 변경을 `read_flow`로 읽기 전에는 파일을 덮어쓸 수 없습니다.
 - 에이전트가 쓰는 도구는 `get_canvas`, `read_flow`, `audit_flow`, `write_flow`, `open_canvas` 다섯 개입니다. 도구 규격과 보안 규칙은 [MCP 연결 문서](docs/mcp.md)에 있습니다.
 
+## 같은 그림을 2D와 2.5D로 바꿔 보기
+
+[![고객 주문부터 결제, 포장, 배송과 도착 알림까지 입체 일러스트로 표시한 2.5D 구성도](docs/delivery.svg)](https://losnah-think.github.io/mumu/?example=delivery)
+
+[주문과 배송 예제 열기](https://losnah-think.github.io/mumu/?example=delivery) · [편집 원본](examples/easy/delivery.flow) · [아이콘과 로고 이름](docs/language.md#25d-보기와-일러스트-아이콘)
+
+그림 오른쪽 위에서 **2D**와 **2.5D**를 누르면 배치와 연결은 그대로 두고 보기만 바뀝니다. 노드를 선택하고 **아이콘**에서 그림을 고른 뒤 **적용**을 누르면 상자가 입체 일러스트나 브랜드 로고로 바뀝니다. 두 설정은 원문에 `dimension 2.5d`와 `icon 배송 "truck"`으로 남습니다.
+
 ## 처음에는 한 줄에 업무 하나만 쓰세요
 
 [문법 가이드에서 직접 해 보기](https://losnah-think.github.io/mumu/?guide=formula) · [한글 문법과 함수 목록](docs/formulas.md) · [예제 원문](examples/formulas/simple.mumu) · [JavaScript 객체로 그리기](https://losnah-think.github.io/mumu/?guide=js) · [작성법](docs/javascript.md)
@@ -319,5 +327,6 @@ npm --prefix web run check
 
 MUMU 코드와 스킬은 [MIT 라이선스](LICENSE)로 배포합니다. 포함된 아이콘에는 다음 고지가 적용됩니다.
 
+- Simple Icons 16.42.0에서 고른 브랜드 로고 35종 · [CC0 1.0과 상표 안내](src/icons/LOGO-LICENSE)
 - Open Iconic 1.1.1 · Copyright (c) 2014 Waybury · [MIT](src/standalone/assets/ICON-LICENSE)
 - Open Security Architecture 2.6 아이콘과 변형본 · [CC BY-SA 4.0 및 변경 내역](src/standalone/assets/OSA-LICENSE)

@@ -3,8 +3,8 @@ import type { FocusEvent, KeyboardEvent, PointerEvent } from 'react'
 import {
   CircleAlert, Frame, Maximize2, Minimize2, Minus, MoveHorizontal, Plus, Route, Scan, SquarePen, X,
 } from 'lucide-react'
-import { autoLayout, constrain, formats, isExternal, kinds, labelFields, moveNode, report, updateLabels, updateStyle } from './flow'
-import type { Preview } from './flow'
+import { autoLayout, constrain, formats, isExternal, kinds, labelFields, loadIcons, moveNode, report, setDimension, takesIcon, updateIcon, updateLabels, updateStyle } from './flow'
+import type { IconSet, Preview } from './flow'
 import {ShapeTargets, ShapePanel} from './ShapeEditor'
 import { SourceDiagram, SourcePanel } from './SourceDiagram'
 import type { Selection } from './live.ts'
@@ -78,6 +78,32 @@ function NodeColors({ palette, getGroup }: { palette: string; getGroup: () => El
   </details>
 }
 
+function NodeIcons({ icon }: { icon: string }) {
+  const [sets, setSets] = useState<IconSet[]>([])
+  const [failed, fail] = useState(false)
+  const [chosen, choose] = useState(icon)
+  useEffect(() => { loadIcons().then(setSets, () => fail(true)) }, [])
+  useEffect(() => choose(icon), [icon])
+  const current = sets.flatMap(set => set.icons).find(item => item.name === chosen)
+  const option = ({ name, label, svg }: IconSet['icons'][number]) => <label key={name}>
+    <input type="radio" name="icon-choice" checked={chosen === name} onChange={() => choose(name)} />
+    <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />{label}
+  </label>
+  return <details className="node-icons">
+    <summary>아이콘{chosen && ' · ' + (current?.label ?? chosen)}</summary>
+    <input type="hidden" name="icon" value={chosen} />
+    {sets.length ? <div className="icon-list" role="radiogroup" aria-label="노드 아이콘">
+      {sets.map((set, i) => <div key={set.label} role="group" aria-label={set.label}>
+        <b aria-hidden="true">{set.label}</b>
+        <div className="icon-grid">
+          {i === 0 && option({ name: '', label: '없음', svg: '' })}
+          {set.icons.map(option)}
+        </div>
+      </div>)}
+    </div> : <small role="status">{failed ? '아이콘을 불러오지 못했습니다. 노드를 다시 선택해 주세요.' : '아이콘을 불러오고 있습니다.'}</small>}
+  </details>
+}
+
 export default function Board({ flow, result, lines, valid, optimizing, expanded, expand, edit, jump, notify, applyLabel, highlight, onSelect }: Props) {
   const { svg } = result
   const canvas = useRef<HTMLDivElement>(null)
@@ -108,10 +134,12 @@ export default function Board({ flow, result, lines, valid, optimizing, expanded
   const [hovered, hover] = useState<Wire>()
   const active = pinned ?? hovered
   const node = !external && !structured ? result.diagram.nodes.find(n => n.id === selected) : undefined
+  const isometric = !overlay && !!result.diagram?.isometric
   const evidence = node?.source && lines[node.source - 1]
   const sequence = result.diagram?.kind === 'sequence'
   const timed = result.diagram?.kind === 'timeline' || result.diagram?.kind === 'waterfall'
   const limits = timed ? '시간 축에 맞춰 배치됩니다. 시각은 문법에서 수정하세요.' : sequence ? '좌우 80px 이내 · 가로 이동만 가능' : '좌우 80px, 상하 50px 이내 · 그룹 경계 유지'
+  const flatOnly = external ? 'Flow로 변환한 뒤 2.5D로 볼 수 있습니다.' : structured || timed ? '이 도표는 2D로 표시합니다.' : undefined
   const controls = useMemo(() => valid && !external && node ? labelFields(flow, result, node) : [], [flow, result, node, external, valid])
   const [problem, setProblem] = useState('')
   const field = overlay && !picking ? overlay.edits.find(item => item.id === selected) : undefined
@@ -151,13 +179,13 @@ export default function Board({ flow, result, lines, valid, optimizing, expanded
 
   useLayoutEffect(() => {
     // The final routes can be wider than the first frame. A manual zoom or pan replaces the fitted view.
-    if (routed) {
+    if (routed && !isometric) {
       if (!fitted.current || view === fitted.current) fitWidth()
     } else if (fitted.current) {
       fitted.current = undefined
       setView(initial)
     }
-  }, [routed, svg])
+  }, [routed, isometric, svg])
 
   useLayoutEffect(() => {
     pin(undefined)
@@ -315,7 +343,8 @@ export default function Board({ flow, result, lines, valid, optimizing, expanded
       d.sx = event.clientX
       d.sy = event.clientY
     } else {
-      const matrix = d.element.ownerSVGElement!.getScreenCTM()
+      // The parent is the projected plane in the 2.5D view, otherwise the drawing itself.
+      const matrix = (d.element.parentNode as SVGGraphicsElement).getScreenCTM()
       if (!matrix) return
       const offset = d.delta.matrixTransform(matrix.inverse())
       d.delta = new DOMPoint(Number(d.element.dataset.x) + offset.x, Number(d.element.dataset.y) + offset.y)
@@ -374,6 +403,14 @@ export default function Board({ flow, result, lines, valid, optimizing, expanded
         : overlay
         ? <>{structured?'Flow':formats[overlay.format]}<span className="divider" /><span className="type-name">{overlay.diagramType}</span></>
         : <>{kinds[result.diagram!.kind]}<span className="divider" />노드 {result.diagram!.nodes.length}개</>}</div>
+      <div className="zoom views" role="group" aria-label="보기 전환" title={flatOnly}>
+        {[false, true].map(tilt => <button key={String(tilt)} disabled={!valid || tilt && !!flatOnly} aria-pressed={isometric === tilt}
+          onClick={() => {
+            if (isometric === tilt) return
+            setView(initial)
+            edit(setDimension(flow, tilt))
+          }}>{tilt ? '2.5D' : '2D'}</button>)}
+      </div>
       <button className="tool" title={full} aria-label={full} onClick={expand}>{expanded ? <Minimize2 /> : <Maximize2 />}</button>
     </div>
     <div className="viewport" onFocus={routed ? reveal : undefined}
@@ -430,7 +467,8 @@ export default function Board({ flow, result, lines, valid, optimizing, expanded
         try {
           const edits = controls.filter(control => !control.readOnly).map(({ target, edgeIndex, name }) =>
             ({ target, edgeIndex, label: String(fields.get(name) ?? '') }))
-          edit(updateStyle(updateLabels(flow, edits, result.bindings), node, String(fields.get('palette') ?? '')))
+          const styled = updateStyle(updateLabels(flow, edits, result.bindings), node, String(fields.get('palette') ?? ''))
+          edit(takesIcon(result.diagram.kind, node) ? updateIcon(styled, node, String(fields.get('icon') ?? '')) : styled)
           setProblem('')
         } catch (e) { setProblem(report(e).message) }
       }}>
@@ -446,6 +484,7 @@ export default function Board({ flow, result, lines, valid, optimizing, expanded
         </label>)}
         <NodeColors palette={node.properties?.['flow.style'] ?? ''}
           getGroup={() => Array.from(canvas.current!.querySelectorAll<SVGGElement>('g[data-id]')).find(el => el.dataset.id === node.id)} />
+        {takesIcon(result.diagram.kind, node) && <NodeIcons icon={node.properties?.['flow.icon'] ?? ''} />}
         {problem && <p role="alert" className="error">{problem}</p>}
         <div className="row">
           <button type="button" className="link" onClick={() => { select(''); jump(node.line) }}>문법 {node.line}행으로 이동</button>

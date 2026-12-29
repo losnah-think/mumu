@@ -17,7 +17,7 @@ function picture(set,dual) {
   }
   if(set) {
     for(const g of root.querySelectorAll('g[data-id]')) if(!set.ids.has(g.dataset.id)) g.setAttribute('opacity','.2')
-    if(paths.length) root.querySelectorAll(':scope > path[fill="none"]').forEach((p,i)=>{
+    if(paths.length) routes(root).forEach((p,i)=>{
       if(set.links.has(i)) {
         p.setAttribute('stroke','#084CB5')
         p.setAttribute('stroke-width','3.8')
@@ -101,7 +101,7 @@ async function send(format) {
     if(position===undefined) return
     const i=Math.floor(position), p=paths[i]
     const b=geometry.get(steps[i]?.node)
-    const point=p?p.getPointAtLength(p.getTotalLength()*(position-i)):b&&{x:b.x,y:b.y}
+    const point=p?toScene(p.parentNode,DOMPoint.fromPoint(p.getPointAtLength(p.getTotalLength()*(position-i)))):b&&{x:b.x,y:b.y}
     ctx.fillStyle=dark?'#83E3E0':'#084CB5'
     ctx.font='600 19px system-ui'
     const subject=p?rel(edges[i]):label(steps[i]?.node)
